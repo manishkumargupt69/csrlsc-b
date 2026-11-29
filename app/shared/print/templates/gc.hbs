@@ -1,0 +1,695 @@
+
+<style>
+  .gcn-page {
+    width: 100%;
+    height: 277mm;
+    margin: 0 auto;
+    padding: 5mm 5mm;
+    font-family: Arial, sans-serif;
+    font-size: 6.5pt;
+    color: #000;
+    background: #fff;
+    border: 1px solid #000;
+    overflow: visible;         
+  box-sizing: border-box;
+   display: flex;              
+  flex-direction: column;
+  }
+  .main-content-table {
+  flex: 1;                   
+}
+  .page-break { page-break-after: always; margin-bottom: 0mm; }
+
+  /* ── HEADER ── */
+.header { 
+  border-bottom: 1.5px solid #000; 
+  padding-bottom: 1mm; 
+  margin-bottom: 1mm; 
+}
+  
+.header img {
+  width: 100%;
+  height: auto;
+  display: block;
+  object-fit: contain;
+}
+  /* ── GCN TITLE BAR ── */
+  .gcn-title-bar { position: relative;
+    text-align: center;
+    margin: 0;
+  gap: 4mm; }
+  .gcn-title { display: inline-block;
+    font-size: 11pt;
+    font-weight: 900;
+    background: #e30613;
+    color: #fff;
+    padding: 3px 20px;  }
+  .sno {position: absolute;
+    right: 0;
+    top: 0;
+
+    font-size: 10pt;
+    font-weight: 700;
+    border: 1px solid #000;
+    padding: 5px 3px;
+    width: 238px;
+    text-align: left; }
+
+  /* ── MAIN TABLE ── */
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  td, th { border: 1px solid #000; padding: 1.5px 3px; vertical-align: top; font-size: 7pt; }
+
+  /* Top info section */
+  .info-section { display: grid; grid-template-columns: 1fr 1fr 1fr; border: 1px solid #000; }
+  .info-col { padding: 2px 3px; border-right: 1px solid #000; }
+  .info-col:last-child { border-right: none; }
+  .info-col-title { font-weight: 700; font-size: 7pt; background: #f0f0f0; padding: 1px 3px; border-bottom: 1px solid #000; }
+
+  .section-box { border: 1px solid #000; margin: 0; }
+  .section-title { font-weight: 700; background: #e8e8e8; padding: 1px 3px; border-bottom: 1px solid #000; font-size: 7pt; }
+
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; }
+  .three-col { display: grid; grid-template-columns: 1fr 1fr 1fr; }
+
+  .gst-pan-row { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid #000; }
+  .gst-cell { padding: 2px 3px; border-right: 1px solid #000; font-size: 7pt; }
+  .pan-cell { padding: 2px 3px; font-size: 7pt; }
+
+  .non-neg-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; padding: 1px 3px; border: 1px solid #000; border-top: none; font-size: 7pt; }
+
+  .address-row { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid #000; border-top: none; }
+  .addr-cell { padding: 2px 3px; border-right: 1px solid #000; font-size: 7pt; }
+  .addr-cell:last-child { border-right: none; }
+  .addr-label { font-weight: 700; font-size: 6.5pt; }
+
+  .consignor-section { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid #000; border-top: none; }
+  .left-panel { border-right: 1px solid #000; padding: 2px 3px; }
+  .right-panel { padding: 2px 3px; }
+  .field-label { font-weight: 700; font-size: 7pt; }
+
+  /* Said to contain / items table */
+  .items-table { width: 100%; border-collapse: collapse; border: 1px solid #000; border-top: none; }
+  .items-table td, .items-table th { border: 1px solid #000; padding: 1.5px 3px; font-size: 7pt; }
+  .items-table th { background: #e8e8e8; text-align: center; font-weight: 700; }
+
+  /* Freight */
+  .freight-label { font-weight: 700; text-align: right; }
+  .freight-val { text-align: right; min-width: 40px; }
+
+  /* Bottom */
+  .bottom-section { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid #000; border-top: none; }
+  .bottom-left { border-right: 1px solid #000; padding: 2px 3px; font-size: 6.5pt; }
+  .bottom-right { font-size: 7pt;
+    line-height: 1.35;
+    padding: 4px; }
+  .pay-before { background: #222; color: #fff; text-align: center; font-weight: 700; padding: 2px; font-size: 7pt; }
+
+  .checkbox{
+    display:inline-flex;
+    justify-content:center;
+    align-items:center;
+    width:7mm;
+    height:7mm;
+    border:1px solid #000;
+    vertical-align:middle;
+}
+
+.checked::after{
+    content:"✓";
+    color:#00a000;
+    font-size:18pt;
+    font-weight:700;
+    line-height:1;
+}
+
+  .notice-box { font-size: 5.5pt; line-height: 1.3; }
+  .bold { font-weight: 700; }
+  .underline { text-decoration: underline; }
+</style>
+
+{{#each bills}}
+<div class="gcn-page {{#unless @last}}page-break{{/unless}}">
+
+  <!-- HEADER -->
+  <div class="header">
+    <img src="{{../company.headerImage}}" alt="Logo">
+  </div>
+
+  <!-- GCN Title -->
+  <div class="gcn-title-bar">
+    <div class="gcn-title" style="margin-bottom:4px;">Goods Consignment Note</div>
+    <div class="sno">S.No.:{{../company.sno}}</div>
+  </div>
+
+<!-- GST / PAN / Notices top row -->
+<table style="width:100%; border-collapse:collapse; border:1px solid #000; border-top:none; table-layout:fixed">
+  <tr>
+    <!-- Col 1: Demurrage + NOTICE line + Notice text -->
+    <td style="width:33%;border-right:1px solid #000; vertical-align:top; padding:2px 3px;">
+      <div style="font-weight:700; font-size:8pt;">{{../demurrage.title}}</div>
+      <div style="font-size:7pt; line-height:1.3;">{{../demurrage.description}}</div>
+      
+      <!-- NOTICE ke upar line -->
+      <div style="border-top:1.5px solid #000; margin-top:3px; padding-top:2px; ">
+        <div style="font-weight:700; font-size:8pt;text-align:center;">{{../notice.title}}</div>
+        <div style="font-size:6.5pt; line-height:1.3;margin-top:3px;font-weight:500;">{{../notice.description}}</div>
+      </div>
+    </td>
+
+    <!-- Col 2: GSTIN + CEN same block, Non-neg, Address of Booking -->
+    <td style="width:28%; border-right:1px solid #000; vertical-align:top; padding:0;">
+      <!-- GSTIN aur CEN same block mein, no divider between them -->
+      <div style="padding:2px 3px; border-bottom:1px solid #000;">
+        <div style="font-weight:700; font-size:7pt;">GSTIN : {{../company.gstin}}</div>
+        <div style="font-weight:700; font-size:7pt;margin-top:10px;margin-bottom:10px;">CEN : {{../company.cen}}</div>
+      </div>
+      <!-- Non-Negotiable row -->
+      <div style="display:flex; justify-content:space-between; padding:2px 3px; border-bottom:1.5px solid #000;border-top:1px solid #000; font-size:7pt;">
+        <span style="font-weight:700; margin-top:5px;margin-bottom:5px;">Non-Negoiable</span>
+        <span style="margin-top:5px;margin-bottom:5px;font-weight:700;margin-right:30px;">IBA CODE : {{../company.ibaCode}}</span>
+      </div>
+      <!-- Address of Booking Office — no bottom border, fills rest -->
+      <div style="padding:2px 3px; font-size:7pt;">
+        <span style="font-weight:700;">Address of Booking Office :</span> <span style="font-size:6pt;margin-bottom:0px;">{{../company.bookingOfficeAddress}}
+        </span>
+      </div>
+      
+    </td>
+
+    <!-- Col 3: PAN NO + Section 10/11 same block, Address of Delivery -->
+    <td style="width:28%; vertical-align:top; padding:0;">
+      <!-- PAN + Section 10/11 — SAME block, no divider -->
+      <div style="padding:2px 3px; border-bottom:1px solid #000;min-height:70%;">
+        <div style="font-weight:700; font-size:7pt;">PAN NO : {{../company.pan}}</div>
+        <div style="font-size:6pt; line-height:1.3;font-weight:700;margin-right:10px;margin-top:2px;">{{../company.roadAct}}<br>Vide Registration No: {{../company.registrationNo}}<br>Valid Form :{{../company.validFrom}} Valid upto:{{../company.validTo}}</div>
+        <!-- Section 10 aur 11 same row, same block -->
+        <div style="display:flex; justify-content:space-between; margin-top:4px;">
+
+  <div style="display:flex; align-items:flex-start; gap:4px;">
+     <span class="checkbox {{#if ../section.limitedLiability.checked}}checked{{/if}}"></span>
+    <div>
+      <div>{{../section.limitedLiability.title}}</div>
+      <div style="font-size:6pt;">{{../section.limitedLiability.description}}</div>
+    </div>
+  </div>
+
+  <div style="display:flex; align-items:flex-start; gap:4px;">
+    <span class="checkbox {{#if ../section.insuredRisk.checked}}checked{{/if}}"></span>
+    <div>
+      <div>{{../section.insuredRisk.title}}</div>
+      <div style="font-size:6pt;">{{../section.insuredRisk.description}}</div>
+    </div>
+  </div>
+
+</div>
+      </div>
+      <!-- Address of Delivery Office -->
+      <div style="padding:2px 3px; font-size:7pt;border-top:1px solid #000; line-height:1.3;">
+        <span style="font-weight:700;min-height:7.6%;">Address of Delivery Office :</span> <span style="font-size:6pt;min-height:7.6%">{{../company.deliveryOfficeAddress}}</span>
+      </div>
+    </td>
+  </tr>
+</table>
+
+<table
+  class="main-content-table"
+  style="
+    width: 100%;
+    border-collapse: collapse;
+    border: 1px solid #000;
+    border-top: none;
+    table-layout: fixed;
+  "
+>
+  <tr>
+    <!-- ================= CONSIGNER ================= -->
+    <td
+      style="
+        width: 51.4%;
+        border-right: 1px solid #000;
+        vertical-align: top;
+        padding: 2px 3px;
+      "
+    >
+      <div
+        style="
+          font-weight: 700;
+          font-size: 7pt;
+        "
+      >
+        CONSIGNER'S NAME & ADDRESS : {{consigner.name}}
+      </div>
+
+      <div
+        style="
+          font-size: 7pt;
+          white-space: pre-line;
+          margin-top: 4px;
+        "
+      >
+        {{consigner.address}}
+      </div>
+
+      <div
+        style="
+          display: flex;
+          justify-content: space-between;
+          margin-top: 4px;
+          font-size: 7pt;
+        "
+      >
+        <span>Phone No : {{consigner.phone}}</span>
+        <span>GST No : Unregistered </span>
+      </div>
+
+      <div
+        style="
+          font-size: 7pt;
+          margin-top: 4px;
+        "
+      >
+        Email Id : {{consigner.email}}
+      </div>
+    </td>
+
+    <!-- ================= CONSIGNMENT NOTE ================= -->
+    <td
+      style="
+        width: 40%;
+        vertical-align: top;
+        padding: 2px 3px;
+      "
+    >
+      <!-- Header -->
+      <div
+        style="
+          font-weight: 700;
+          font-size: 7pt;
+          text-align: center;
+        "
+      >
+        CONSIGNMENT NOTE
+        <span style="font-weight: 400;">
+          (Good Receipt)
+        </span>
+      </div>
+
+      <!-- Note Details -->
+      <div
+        style="
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 2px;
+          font-size: 7pt;
+          margin-top: 3px;
+        "
+      >
+        <div>No.: {{gcNo}}</div>
+        <div>Payment Type: {{paymentType}}</div>
+
+        <div>Pickup Date: {{pickupDate}}</div>
+        <div>GC Type: {{gcType}}</div>
+      </div>
+
+      <div
+        style="
+          font-size: 7pt;
+          margin-top: 4px;
+        "
+      >
+        Generated by: APM11836
+      </div>
+
+      <!-- From / To City -->
+      <table
+        style="
+          width: 100%;
+          border-collapse: collapse;
+          margin-top: 4px;
+          font-size: 7pt;
+        "
+      >
+        <tr>
+          <td
+            style="
+              width: 50%;
+              border: 1px solid #000;
+              text-align: center;
+              font-weight: 700;
+              padding: 2px;
+            "
+          >
+            From City
+          </td>
+
+          <td
+            style="
+              border: 1px solid #000;
+              text-align: center;
+              font-weight: 700;
+              padding: 2px;
+            "
+          >
+            To City
+          </td>
+        </tr>
+
+        <tr>
+          <td
+            style="
+              text-align: center;
+              padding: 2px;
+            "
+          >
+            {{shipment.fromCity}} (BNG)
+          </td>
+
+          <td
+            style="
+              text-align: center;
+              padding: 2px;
+            "
+          >
+            {{shipment.toCity}} (BSR)
+          </td>
+        </tr>
+      </table>
+
+ <!-- Unloading -->
+<div style="
+    border-top:1px solid #000;
+    padding:4px 6px;
+    font-size:7pt;
+    display:flex;
+    align-items:flex-start;
+">
+
+    <!-- UNLOADING Label -->
+    <div style="
+        width:85px;
+        font-weight:700;
+        padding-top:12px;
+    ">
+        UNLOADING:
+    </div>
+
+    <!-- Godown Delivery -->
+    <div style="
+        margin-right:25px;
+    ">
+        <div style="
+            text-align:center;
+            margin-bottom:4px;
+            font-weight:400;
+        ">
+            Godown Delivery
+        </div>
+
+        <div style="
+            display:flex;
+            align-items:center;
+            margin-bottom:4px;
+            white-space:nowrap;
+        ">
+            <span class="checkbox"></span>
+            <span style="margin-left:4px;">By Party</span>
+        </div>
+
+        <div style="
+            display:flex;
+            align-items:center;
+            white-space:nowrap;
+        ">
+            <span class="checkbox"></span>
+            <span style="margin-left:4px;">By Carrier</span>
+        </div>
+    </div>
+
+    <!-- Door Delivery -->
+    <div>
+        <div style="
+            text-align:center;
+            margin-bottom:4px;
+            font-weight:400;
+        ">
+            Door Delivery
+        </div>
+
+        <div style="
+            display:flex;
+            align-items:center;
+            margin-bottom:4px;
+            white-space:nowrap;
+        ">
+            <span class="checkbox"></span>
+            <span style="margin-left:4px;">By Party</span>
+        </div>
+
+        <div style="
+            display:flex;
+            align-items:center;
+            white-space:nowrap;
+        ">
+            <span class="checkbox checked"></span>
+            <span style="margin-left:4px;">By Carrier</span>
+        </div>
+    </div>
+
+</div>
+
+  <!-- ================= CONSIGNEE ================= -->
+  <tr>
+    <td
+      style="
+        border-right: 1px solid #000;
+        border-top: 1px solid #000;
+        vertical-align: top;
+        padding: 2px 3px;
+      "
+    >
+      <div
+        style="
+          font-weight: 700;
+          font-size: 7pt;
+        "
+      >
+        CONSIGNEE'S NAME & ADDRESS : {{consignee.name}}
+      </div>
+
+      <div
+        style="
+          font-size: 7pt;
+          white-space: pre-line;
+          margin-top: 4px;
+        "
+      >
+        {{consignee.address}}
+      </div>
+
+      <div
+        style="
+          display:flex;
+          justify-content:space-between;
+          margin-top:4px;
+          font-size:7pt;
+        "
+      >
+        <span>Phone No : {{consignee.phone}}</span>
+        <span>GST No : Unregistered</span>
+      </div>
+
+      <div
+        style="
+          font-size:7pt;
+          margin-top:4px;
+        "
+      >
+        Email Id : {{consignee.email}}
+      </div>
+    </td>
+    <td
+      style="
+        width: 40%;
+        border-top: 1px solid #000;
+        vertical-align: top;
+        padding: 2px 3px;
+      "
+    ></td>
+  </tr>
+</table>
+
+  <!-- Said to Contain + Packing Materials -->
+  <table class="main-content-table" style="width:100%; border-collapse:collapse; border:1px solid #000; border-top:none;">
+    <tr>
+      <td style="width:60%; border:1px solid #000; border-top:none; padding:0; vertical-align:top;">
+        <table style="width:100%; border-collapse:collapse;">
+          <thead>
+            <tr>
+  <th colspan="7"
+      style="
+        background:#d9d9d9;
+        border:1px solid #000;
+        padding:2px;
+        font-size:7pt;
+        font-weight:700;
+        text-align:center;
+      ">
+      Said To Contain
+  </th>
+</tr>
+              <th style="border:1px solid #000; width:12%;">No.</th>
+              <th colspan="3" style="border:1px solid #000; width:43%;">Method of Pkg.</th>
+              <th colspan="3" style="border:1px solid #000; width:25%;">Description</th>
+              {{!-- <th colspan="2" style="border:1px solid #000; width:27%; font-size:7pt; font-weight:700;"></th> --}}
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td style="border:1px solid #000; padding:1px 3px; text-align:center;">1</td>
+              <td colspan="3" style="border:1px solid #000; padding:1px 3px; text-align:center;">As per inventory sheet</td>
+              <td colspan="" style="border:1px solid #000; padding:1px 3px; text-align:center;vertical-align:middle;
+    font-size:7pt;
+    font-weight:500;
+    width:18%;"><strong>Used Household<br>Goods for<br>Personal use</strong></td>
+              <th colspan="2" style="border:1px solid #000; padding:1px 3px;"></th>
+            </tr>
+            <tr>
+              <td colspan="2" style="border:1px solid #000; padding:1px 3px; font-size:6.5pt; font-weight:700;">Actual Weight(Kgs.)</td>
+              <td style="border:1px solid #000; padding:1px 3px; font-size:6.5pt; font-weight:700;">Charged Weight(Kgs.)</td>
+              <td style="border:1px solid #000; padding:1px 3px; font-size:6.5pt; font-weight:700;">Rate</td>
+              <td style="border:1px solid #000; padding:1px 3px; font-size:6.5pt; font-weight:700;">Km</td>
+              <td colspan="2" style="border:1px solid #000; padding:10px 3px; text-align:center; font-size:7pt;font-weight:700;">SAC-996511</td>
+            </tr>
+            <tr>
+              <td colspan="2" style="border:1px solid #000; padding:10px 5px; text-align:center;">{{shipment.actualWeight}}.00</td>
+              <td style="border:1px solid #000; padding:1px 3px;"></td>
+              <td style="border:1px solid #000; padding:1px 3px;"></td>
+              <td style="border:1px solid #000; padding:1px 3px; text-align:center;">{{shipment.km}}</td>
+              <td colspan="2" style="border:1px solid #000; padding:1px 3px;"></td>
+            </tr>
+            <tr>
+              <td colspan="5" style="border:1px solid #000; padding:1px 3px; font-weight:700; text-align:center; font-size:7pt;">Dimensions of Consignment(feet)</td>
+              <td colspan="2" style="border:1px solid #000; padding:1px 3px; font-weight:700; font-size:7pt; text-align:center;">Value of Goods<br><span style="font-weight:400;">(As per declaration by consignor)</span></td>
+            </tr>
+            <tr>
+              <td style="border:1px solid #000; padding:10px 3px; font-weight:700;">Total Pkgs</td>
+              <td style="border:1px solid #000; padding:10px 3px; font-weight:700;">Length</td>
+              <td style="border:1px solid #000; padding:10px 3px; font-weight:700;">Breadth</td>
+              <td style="border:1px solid #000; padding:10px 3px; font-weight:700;">Height</td>
+              <td style="border:1px solid #000; padding:10px 3px; font-weight:700;">Total CFT</td>
+              <td colspan="2" rowspan="2" style="border:1px solid #000; padding:4px 3px; text-align:center; font-size:9pt; font-weight:700;">Rs. 5000.00</td>
+            </tr>
+            <tr>
+              <td style="border:1px solid #000; padding:10px 3px; text-align:center;">1.00</td>
+              <td style="border:1px solid #000; padding:10px 3px; text-align:center;">12.00</td>
+              <td style="border:1px solid #000; padding:10px 3px; text-align:center;">8.00</td>
+              <td style="border:1px solid #000; padding:10px 3px; text-align:center;">8.00</td>
+              <td style="border:1px solid #000; padding:10px 3px; text-align:center;">37</td>
+            </tr>
+          </tbody>
+        </table>
+        <!-- Vehicle/Cube/Seal + TBB -->
+        <table style="width:100%; border-collapse:collapse;">
+          <tr>
+            <td style="border:1px solid #000; border-top:none; padding:4px 3px; font-size:7pt; width:50%;">Vehicle No.</td>
+            <td rowspan="3" style="border:1px solid #000; border-top:none; padding:2px 3px; font-size:7pt; vertical-align:top;">
+              <strong>In case of TBB</strong><br><br>
+              <strong>To Billing Party :</strong><br><br><br>
+              <strong>Address:</strong>
+            </td>
+          </tr>
+          <tr>
+            <td style="border:1px solid #000; padding:4px 3px; font-size:7pt;">Cube No.</td>
+          </tr>
+          <tr>
+            <td style="border:1px solid #000; padding:4px 3px; font-size:7pt;">Seal No.</td>
+          </tr>
+        </table>
+      </td>
+      <!-- Packing Materials column -->
+      <td style="width:40%; padding:0; vertical-align:top;">
+        <table style="width:100%; border-collapse:collapse;">
+          <tr>
+            <td style="border:1px solid #000; padding:1px 3px; font-size:7pt; font-weight:700;">Name:</td>
+          </tr>
+          <tr>
+            <td style="border:1px solid #000; padding:1px 3px; font-size:7pt; font-weight:700;margin-top:3px;">DELIVERY INCHARGE:<br><br>Mobile:</td>
+          </tr>
+        </table>
+        <table style="width:100%; border-collapse:collapse;table-layout:fixed;">
+          <thead>
+            <tr>
+              <th style="border:1px solid #000; padding:1px 3px; font-size:7pt;background-color:silver">Packing Material Used</th>
+              <th style="border:1px solid #000; padding:1px 3px; font-size:7pt; width:35px;background-color:silver">Qty.</th>
+              <th style="border:1px solid #000; padding:1px 3px; font-size:7pt;background-color:silver">Packing Material Used</th>
+              <th style="border:1px solid #000; padding:1px 3px; font-size:7pt; width:35px;background-color:silver">Qty.</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{#each ../packingRows}}
+            <tr>
+              <td style="border:1px solid #000; padding:1px 2px;  font-size:6.5pt; line-height:2.5;">{{col1}}</td>
+              <td style="border:1px solid #000; padding:1px 3px;"></td>
+              <td style="border:1px solid #000; padding:1px 2px; font-size:6.5pt;line-height:2.5;">{{col2}}</td>
+              <td style="border:1px solid #000; padding:1px 3px;"></td>
+            </tr>
+            {{/each}}
+            <tr>
+              <td colspan="4" style="border:1px solid #000; padding:1px 3px; font-weight:700; text-align:center; font-size:7pt; background:#222; color:#fff;">FREIGHT DETAILS</td>
+            </tr>
+            <tr>
+              <td colspan="3" style="border:1px solid #000; padding:1px 2px; font-size:7pt; text-align:left; white-space:nowrap;">Gross Freight</td>
+              <td style="border:1px solid #000; padding:1px 3px; font-size:7pt; text-align:right;">{{freight.grossFreight}}.00</td>
+            </tr>
+            <tr>
+              <td colspan="3" style="border:1px solid #000; padding:1px 3px; font-size:6.5pt; text-align:left;white-space:nowrap;">*CGST@ 9.00 %</td>
+              <td style="border:1px solid #000; padding:1px 3px; font-size:7pt; text-align:right;">{{freight.cgst}}.00</td>
+            </tr>
+            <tr>
+              <td colspan="3" style="border:1px solid #000; padding:1px 3px; font-size:6.5pt; text-align:left;white-space:nowrap;">*SGST@ 9.00 %</td>
+              <td style="border:1px solid #000; padding:1px 3px; font-size:7pt; text-align:right;">{{freight.sgst}}.00</td>
+            </tr>
+            <tr>
+              <td style="border:1px solid #000; padding:1px 2px; font-size:6.5pt; font-weight:700;">OR</td>
+              <td colspan="2" style="border:1px solid #000; padding:1px 2px; font-size:6.5pt; text-align:left;white-space:nowrap;">*IGST@ 18.00 %</td>
+              <td style="border:1px solid #000; padding:1px 3px; font-size:7pt; text-align:right;">{{freight.igst}}.00</td>
+            </tr>
+            <tr>
+              <td colspan="3" style="border:1px solid #000; padding:1px 3px; font-size:7pt; font-weight:700; text-align:left;white-space:nowrap;">Total Amount</td>
+              <td style="border:1px solid #000; padding:1px 3px; font-size:7pt; font-weight:700; text-align:right;white-space:nowrap;">{{freight.total}}.00</td>
+            </tr>
+          </tbody>
+        </table>
+      </td>
+    </tr>
+  </table>
+
+  <!-- Bottom: T&C + Notes | Pay before delivery + Signature -->
+  <table style="border-top:none;">
+    <tr>
+      <td style="width:55%; border:1px solid #000; border-top:none; padding:0; vertical-align:top;">
+        <div style="display:grid; grid-template-columns:1fr 1fr; height:100%;">
+          <div style="padding:2px 3px; border-right:1px solid #000; font-size:6pt;">
+            I have read, understood &amp; accept all the terms &amp; conditions mentioned herein on this consignment note, in front &amp; overleaf for this contract carriage.
+            <br><br><br><br>
+            <div style="text-align:center; border-top:1px solid #000; padding-top:2px; font-weight:700; font-size:7pt;">Consignor's Signature</div>
+          </div>
+          <div style="padding:2px 3px; font-size:6pt;">
+            <strong>Note:</strong><br>
+            1.) Packing Material if provided by APML is a property of "Agarwal Packers and Movers Ltd." It will be taken back by Company after unpacking (Same day of unloading)<br>
+            2.) Please give "Proof of Payment" through Money Receipt,P.O., Paid Invoice to our supervisor / driver at delivery time,otherwise goods will not be delivered
+          </div>
+        </div>
+      </td>
+      <td style="width:45%; border:1px solid #000; border-top:none; padding:0; vertical-align:top;">
+        <div class="pay-before" style="background:#222; color:#fff; text-align:center; font-weight:700; padding:3px; font-size:7.5pt;">{{../footer.payBeforeDelivery}}</div>
+        <div style="padding:2px 3px; font-size:7pt;">For Agarwal Packers and Movers Ltd.</div>
+        <br><br>
+        <div style="padding:2px 3px; font-size:7pt; font-weight:700;">{{../footer.authorizedSignatory}}</div>
+        <div style="padding:2px 3px; font-size:6.5pt;">{{../footer.gstNote}}</div>
+      </td>
+    </tr>
+  </table>
+
+</div>
+{{/each}}

@@ -1,0 +1,86 @@
+model MST_GBL_Shipper {
+  id                    String                       @id @default(uuid())
+  companyName           String
+  cin                   String?
+  shipperTypeId         String?
+  shipperType           MST_GBL_GeneralCode?         @relation("ShipperShipperType", fields: [shipperTypeId], references: [id])
+  address               String?
+  countryId             String?
+  country               MST_ADM_GEO_Country?         @relation(fields: [countryId], references: [id])
+  stateId               String?
+  state                 MST_ADM_GEO_State?           @relation(fields: [stateId], references: [id])
+  cityId                String?
+  city                  MST_ADM_GEO_City?            @relation(fields: [cityId], references: [id])
+  postalCodeId          String?
+  postalCode            MST_OPS_GEO_PostalCode_Area? @relation(fields: [postalCodeId], references: [id])
+  expiryDate            DateTime?
+  domainId              String?
+  domain                MST_GBL_GeneralCode?         @relation("ShipperDomain", fields: [domainId], references: [id])
+  isActive              Boolean                      @default(true)
+  contacts              MST_GBL_Shipper_Contact[]
+  services              MST_GBL_Shipper_Service[]
+  clients               MST_GBL_Client[]
+  assessmentsDemandedBy ASM_Assessment_Header[]      @relation("AssessmentDemandedBy")
+  assessmentsOf         ASM_Assessment_Header[]      @relation("AssessmentAssesmentOf")
+  clientId              Int?                         @default(1000)
+  companyId             String?
+  company               MST_ADM_Company?             @relation(fields: [companyId], references: [id])
+  createdByRole         String?
+  createdById           String?
+  createdBy             String?
+  createdAt             DateTime                     @default(now())
+  updateBy              String?
+  updateAt              DateTime?                    @updatedAt
+  deleted               Boolean                      @default(false)
+  deletedBy             String?
+  deletedAt             DateTime?
+
+  @@index([clientId, companyName])
+  @@schema("public")
+}
+
+model MST_GBL_Shipper_Contact {
+  id                 String               @id @default(uuid())
+  shipperId          String
+  shipper            MST_GBL_Shipper      @relation(fields: [shipperId], references: [id], onDelete: Cascade)
+  roleId             String?
+  role               MST_GBL_GeneralCode? @relation("ShipperContactRole", fields: [roleId], references: [id])
+  contactName        String
+  countryCallingCode String?
+  phone              String?
+  email              String?
+  createdAt          DateTime             @default(now())
+  updateAt           DateTime?            @updatedAt
+
+  @@index([shipperId])
+  @@schema("public")
+}
+
+model MST_GBL_Shipper_Service {
+  id          String                                @id @default(uuid())
+  shipperId   String
+  shipper     MST_GBL_Shipper                       @relation(fields: [shipperId], references: [id], onDelete: Cascade)
+  serviceId   String
+  service     MST_OPS_Service                       @relation(fields: [serviceId], references: [id])
+  subServices MST_GBL_Shipper_Service_Sub_Service[]
+  createdAt   DateTime                              @default(now())
+  updateAt    DateTime?                             @updatedAt
+
+  @@index([shipperId])
+  @@index([serviceId])
+  @@schema("public")
+}
+
+model MST_GBL_Shipper_Service_Sub_Service {
+  id               String                  @id @default(uuid())
+  shipperServiceId String
+  shipperService   MST_GBL_Shipper_Service @relation(fields: [shipperServiceId], references: [id], onDelete: Cascade)
+  subServiceId     String
+  subService       MST_OPS_Sub_Service     @relation(fields: [subServiceId], references: [id])
+  createdAt        DateTime                @default(now())
+  updateAt         DateTime?               @updatedAt
+
+  @@index([shipperServiceId])
+  @@index([subServiceId])
+  @@schema("public")
+}

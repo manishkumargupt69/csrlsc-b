@@ -1,0 +1,23 @@
+model MST_FLT_Product {
+  id            String            @id @default(uuid())
+  code          String
+  name          String
+  description   String?
+  remarks       String?
+  companyId     String?
+  company       MST_ADM_Company?        @relation(fields: [companyId], references: [id])
+  clientId      Int               @default(1000)
+  createdByRole String?
+  createdById   String?
+  createdBy     String?
+  createdAt     DateTime          @default(now())
+  updateBy      String?
+  updateAt      DateTime?         @updatedAt
+  deletedBy     String?
+  deletedAt     DateTime?
+  deleted       Boolean           @default(false)
+
+  @@unique([clientId, code, companyId, deleted])
+  @@index([clientId, code])
+  @@schema("public")
+}
