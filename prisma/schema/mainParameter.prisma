@@ -1,0 +1,63 @@
+model MST_ADM_MainParameter {
+  id                      String               @id @default(uuid())
+  parameterCode           String?
+  mainParameterId         String?
+  mainParameter           MST_GBL_GeneralCode? @relation("MainParameterMainParameter", fields: [mainParameterId], references: [id])
+  subParameter            String?
+  weightage               Float?
+  parameterTypeId         String?
+  parameterType           MST_GBL_GeneralCode? @relation("MainParameterParameterType", fields: [parameterTypeId], references: [id])
+  parameterAssessment     String?
+  lastDateAmendment       DateTime?
+  hintForParameter        String?
+  domainId                String?
+  domain                  MST_GBL_GeneralCode? @relation("MainParameterDomain", fields: [domainId], references: [id])
+  countryId               String?
+  country                 MST_ADM_GEO_Country? @relation(fields: [countryId], references: [id])
+  stateId                 String?
+  state                   MST_ADM_GEO_State?   @relation(fields: [stateId], references: [id])
+  mandatory               Boolean?             @default(false)
+  apiSourceId             String?
+  apiSource               MST_GBL_GeneralCode? @relation("MainParameterApiSource", fields: [apiSourceId], references: [id])
+  apiUrl                  String?
+  responseTypeId          String?
+  responseType            MST_GBL_GeneralCode? @relation("MainParameterResponseType", fields: [responseTypeId], references: [id])
+  responseOptions         String[]             @default([])
+  serviceId               String?
+  service                 MST_OPS_Service?     @relation(fields: [serviceId], references: [id])
+  subServiceId            String?
+  subService              MST_OPS_Sub_Service? @relation(fields: [subServiceId], references: [id])
+  auditTaskApplicable     Boolean?             @default(false)
+  dataAnalysisApplicable  Boolean?             @default(false)
+  complianceAmendments    Boolean?             @default(false)
+  sourceId                String?
+  source                  MST_GBL_GeneralCode? @relation("MainParameterSource", fields: [sourceId], references: [id])
+  overallGroupingValueId  String?
+  overallGroupingValue    MST_GBL_GeneralCode? @relation("MainParameterOverallGroupingValue", fields: [overallGroupingValueId], references: [id])
+  transport               Boolean?             @default(false)
+  warehouse               Boolean?             @default(false)
+  accessDataFromApi       Boolean?
+  questions               String?
+  standardMandatory       Boolean?
+  specialCommodityValueId String?
+  specialCommodityValue   MST_GBL_GeneralCode? @relation("MainParameterSpecialCommodityValue", fields: [specialCommodityValueId], references: [id])
+  productCategoryId       String?
+  productCategory         MST_GBL_GeneralCode? @relation("MainParameterProductCategory", fields: [productCategoryId], references: [id])
+  companyId               String?
+  company                 MST_ADM_Company?     @relation(fields: [companyId], references: [id])
+  clientId                Int
+  createdByRole           String?
+  createdById             String?
+  createdBy               String?
+  createdAt               DateTime             @default(now())
+  updateBy                String?
+  updateAt                DateTime?            @updatedAt
+  deletedBy               String?
+  deletedAt               DateTime?
+  deleted                 Boolean                    @default(false)
+  assessmentParameters    ASM_Assessment_Parameter[]
+
+  @@index([clientId, parameterCode])
+  @@index([clientId, companyId])
+  @@schema("public")
+}

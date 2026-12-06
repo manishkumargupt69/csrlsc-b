@@ -1,0 +1,161 @@
+model ASM_Assessment_Header {
+  id              String                    @id @default(uuid())
+  assessmentNo    String                    @unique
+  materialGroupId String?
+  materialGroup   MST_GBL_GeneralCode?      @relation("AssessmentMaterialGroup", fields: [materialGroupId], references: [id])
+  materialId      String?
+  material        MST_OPS_Material?         @relation(fields: [materialId], references: [id])
+  geoName         String?
+  serviceId       String?
+  service         MST_OPS_Service?          @relation(fields: [serviceId], references: [id])
+  subServiceId    String?
+  subService      MST_OPS_Sub_Service?      @relation(fields: [subServiceId], references: [id])
+  toBeCompletedBy DateTime?
+  demandedById    String?
+  demandedBy      MST_GBL_Shipper?          @relation("AssessmentDemandedBy", fields: [demandedById], references: [id])
+  assesmentOfId   String?
+  assesmentOf     MST_GBL_Shipper?          @relation("AssessmentAssesmentOf", fields: [assesmentOfId], references: [id])
+  domainId        String?
+  domain          MST_GBL_GeneralCode?      @relation("AssessmentDomain", fields: [domainId], references: [id])
+  geoTypeId       String?
+  geoType         MST_GBL_GeneralCode?      @relation("AssessmentGeoType", fields: [geoTypeId], references: [id])
+  locationId      String?
+  location        MST_ADM_Branch?           @relation(fields: [locationId], references: [id])
+  auditorId       String?
+  auditor         MST_ADM_User?             @relation("AssessmentAuditor", fields: [auditorId], references: [id])
+  status          String                    @default("Pending")
+  remarks         String?
+  companyId       String?
+  company         MST_ADM_Company?          @relation(fields: [companyId], references: [id])
+  clientId        Int                       @default(1000)
+  createdByRole   String?
+  createdById     String?
+  createdBy       String?
+  createdAt       DateTime                  @default(now())
+  updateBy        String?
+  updateAt        DateTime?                 @updatedAt
+  deletedBy       String?
+  deletedAt       DateTime?
+  deleted         Boolean                   @default(false)
+  parameters      ASM_Assessment_Parameter[]
+  auditors        ASM_Assessment_Auditor[]
+
+  @@unique([clientId, assessmentNo, companyId])
+  @@index([clientId, assessmentNo])
+  @@index([status])
+  @@index([auditorId])
+  @@index([locationId])
+  @@index([geoTypeId])
+  @@index([materialGroupId])
+  @@index([materialId])
+  @@schema("public")
+}
+
+model ASM_Assessment_Parameter {
+  id                      String                 @id @default(uuid())
+  assessmentId            String
+  assessment              ASM_Assessment_Header  @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  parameterId             String?
+  parameter               MST_ADM_MainParameter? @relation(fields: [parameterId], references: [id])
+  parameterCode           String?
+  mainParameterId         String?
+  mainParameter           MST_GBL_GeneralCode?   @relation("AssessmentParamMainParameter", fields: [mainParameterId], references: [id])
+  subParameter            String?
+  weightage               Float?                 @default(0)
+  parameterTypeId         String?
+  parameterType           MST_GBL_GeneralCode?   @relation("AssessmentParamParameterType", fields: [parameterTypeId], references: [id])
+  parameterAssessment     String?
+  lastDateAmendment       DateTime?
+  hintForParameter        String?
+  domainId                String?
+  domain                  MST_GBL_GeneralCode?   @relation("AssessmentParamDomain", fields: [domainId], references: [id])
+  countryId               String?
+  country                 MST_ADM_GEO_Country?   @relation(fields: [countryId], references: [id])
+  stateId                 String?
+  state                   MST_ADM_GEO_State?     @relation(fields: [stateId], references: [id])
+  mandatory               Boolean?               @default(false)
+  apiSourceId             String?
+  apiSource               MST_GBL_GeneralCode?   @relation("AssessmentParamApiSource", fields: [apiSourceId], references: [id])
+  apiUrl                  String?
+  responseTypeId          String?
+  responseType            MST_GBL_GeneralCode?   @relation("AssessmentParamResponseType", fields: [responseTypeId], references: [id])
+  responseOptions         String[]               @default([])
+  serviceId               String?
+  service                 MST_OPS_Service?       @relation(fields: [serviceId], references: [id])
+  subServiceId            String?
+  subService              MST_OPS_Sub_Service?   @relation(fields: [subServiceId], references: [id])
+  auditTaskApplicable     Boolean?               @default(false)
+  dataAnalysisApplicable  Boolean?               @default(false)
+  complianceAmendments    Boolean?               @default(false)
+  sourceId                String?
+  source                  MST_GBL_GeneralCode?   @relation("AssessmentParamSource", fields: [sourceId], references: [id])
+  overallGroupingValueId  String?
+  overallGroupingValue    MST_GBL_GeneralCode?   @relation("AssessmentParamOverallGroupingValue", fields: [overallGroupingValueId], references: [id])
+  transport               Boolean?               @default(false)
+  warehouse               Boolean?               @default(false)
+  accessDataFromApi       Boolean?               @default(false)
+  questions               String?
+  standardMandatory       Boolean?               @default(false)
+  specialCommodityValueId String?
+  specialCommodityValue   MST_GBL_GeneralCode?   @relation("AssessmentParamSpecialCommodityValue", fields: [specialCommodityValueId], references: [id])
+  productCategoryId       String?
+  productCategory         MST_GBL_GeneralCode?   @relation("AssessmentParamProductCategory", fields: [productCategoryId], references: [id])
+  status                  String                 @default("Pending")
+  rating                  Float?
+  remarks                 String?
+  selfRating              Float?
+  selfRemarks             String?
+  actionPlan              String?
+  answer                  String?
+  document                String?
+  companyId               String?
+  clientId                Int                    @default(1000)
+  createdByRole           String?
+  createdById             String?
+  createdBy               String?
+  createdAt               DateTime               @default(now())
+  updateBy                String?
+  updateAt                DateTime?              @updatedAt
+  deletedBy               String?
+  deletedAt               DateTime?
+  deleted                 Boolean                @default(false)
+
+  @@index([assessmentId])
+  @@index([clientId, status])
+  @@schema("public")
+}
+
+model ASM_Assessment_Auditor {
+  id            String                 @id @default(uuid())
+  assessmentId  String
+  assessment    ASM_Assessment_Header  @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  auditorId     String
+  auditor       MST_ADM_User           @relation("AssessmentAuditorMapping", fields: [auditorId], references: [id])
+  remarks       String?
+  companyId     String?
+  clientId      Int                    @default(1000)
+  createdByRole String?
+  createdById   String?
+  createdBy     String?
+  createdAt     DateTime               @default(now())
+  updateBy      String?
+  updateAt      DateTime?              @updatedAt
+  deletedBy     String?
+  deletedAt     DateTime?
+  deleted       Boolean                @default(false)
+
+  @@unique([assessmentId, auditorId])
+  @@index([assessmentId])
+  @@index([auditorId])
+  @@schema("public")
+}
+
+model ASM_Shipper_Report_Config {
+  userId                 String   @id
+  clientId               Int?
+  weightageConfiguration Json
+  assessmentIds          String[] @default([])
+  updatedAt              DateTime @default(now()) @updatedAt
+
+  @@schema("public")
+}

@@ -1,0 +1,63 @@
+# azure-pipelines.yml
+# Backend deployment pipeline for CSRLSC-B
+
+trigger:
+  branches:
+    include:
+      - main
+      - Developer
+      - Prod
+  paths:
+    include:
+      - app/**
+      - prisma/**
+      - bin/**
+      - app.js
+      - package.json
+      - package-lock.json
+      - ecosystem.config.js
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  - name: NODE_VERSION
+    value: '22.14'
+  - name: PM2_APP_NAME
+    value: 'csrlsc-backend-dev'
+
+stages:
+  - stage: Build
+    displayName: 'Build Backend'
+    jobs:
+      - job: BuildJob
+        displayName: 'Build CSRLSC Backend'
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: $(NODE_VERSION)
+            displayName: 'Install Node.js'
+
+          - script: |
+              npm ci
+            displayName: 'Install Dependencies'
+
+          - script: |
+              npx prisma generate
+            displayName: 'Generate Prisma Client'
+
+          - task: ArchiveFiles@2
+            inputs:
+              rootFolderOrFile: '$(System.DefaultWorkingDirectory)'
+              includeRootFolder: false
+              archiveType: 'zip'
+              archiveFile: '$(Build.ArtifactStagingDirectory)/backend-$(Build.BuildId).zip'
+              replaceExistingArchive: true
+            displayName: 'Archive Files'
+
+          - task: PublishBuildArtifacts@1
+            inputs:
+              PathtoPublish: '$(Build.ArtifactStagingDirectory)'
+              ArtifactName: 'backend-drop'
+              publishLocation: 'Container'
+            displayName: 'Publish Artifacts'
