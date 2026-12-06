@@ -263,8 +263,12 @@ const {
  *             properties:
  *               data:
  *                 type: string
- *                 description: JSON string containing module selection ids
- *                 example: '{"moduleId":"e7c54a5d-1111-2222-3333-444444444444","subModuleId":"7df0c4df-1111-2222-3333-444444444444","componentId":"83ca1d2c-1111-2222-3333-444444444444"}'
+ *                 description: JSON string containing module selection ids and target clientId
+ *                 example: '{"moduleId":"e7c54a5d-1111-2222-3333-444444444444","subModuleId":"7df0c4df-1111-2222-3333-444444444444","componentId":"83ca1d2c-1111-2222-3333-444444444444","clientId":1003}'
+ *               clientId:
+ *                 type: integer
+ *                 description: Target clientId from UI (can also be passed inside data JSON)
+ *                 example: 1003
  *               files:
  *                 type: string
  *                 format: binary
@@ -544,7 +548,7 @@ function getUploadedFile(req) {
 router.all('*', authService.validate);
 
 router.post('/search-bulkUpload' , (req, res, next) => {
-    if(req.user.role !== "Super Admin"){
+    if (!bulkUploadService.isCrossClientUser(req.user)) {
         req.body.clientId = req.user.clientId;
     }
     return requestHandler(fetchAllData)(req, res, next);
@@ -578,7 +582,14 @@ router.post('/upload-excel', bulkUploadMiddleware, requestHandler(async (req) =>
 
     const filePath  = uploadedFile.path;
     const fileExt   = path.extname(uploadedFile.originalname).toLowerCase();
-    const companyId = req.headers.company;
+    const rawUiClientId = parsedData.clientId !== undefined && parsedData.clientId !== null && parsedData.clientId !== ''
+        ? parsedData.clientId
+        : req.body?.clientId;
+    const { clientId: targetClientId, companyId } = await bulkUploadService.resolveUploadScope({
+        targetClientId: rawUiClientId,
+        requestedCompanyId: parsedData.companyId || req.headers.company,
+        user: req.user,
+    });
     const branchId  = req.headers.branch || req.user?.branchId;
     const body = {
         componentName: subComponentName || componentName || subModuleName,
@@ -589,7 +600,7 @@ router.post('/upload-excel', bulkUploadMiddleware, requestHandler(async (req) =>
         subModuleId:   parsedData.subModuleId,
         componentId:   parsedData.componentId,
         subComponentId: parsedData.subComponentId,
-        clientId:      req.user?.clientId,
+        clientId:      targetClientId,
         createdBy:     req.user?.name,
         createdById:   req.user?.id,
         createdByRole: req.user?.role,

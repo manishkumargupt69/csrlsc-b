@@ -204,7 +204,20 @@ assessmentRepository.findById = async (db, id, baseUrl = '') => {
                 select: { id: true, companyName: true, cin: true, address: true },
             },
             assesmentOf: {
-                select: { id: true, companyName: true, cin: true, address: true },
+                select: {
+                    id: true,
+                    companyName: true,
+                    cin: true,
+                    address: true,
+                    shipperTypeId: true,
+                    shipperType: {
+                        select: {
+                            id: true,
+                            codeValue: true,
+                            description: true,
+                        },
+                    },
+                },
             },
             domain: {
                 select: { id: true, codeType: true, codeValue: true, description: true },
@@ -230,6 +243,12 @@ assessmentRepository.findById = async (db, id, baseUrl = '') => {
                     subService: { select: { id: true, name: true, description: true } },
                     source: { select: { id: true, codeValue: true, description: true } },
                     overallGroupingValue: { select: { id: true, codeValue: true, description: true } },
+                    parameter: {
+                        select: {
+                            overallGroupingValueId: true,
+                            overallGroupingValue: { select: { id: true, codeValue: true, description: true } },
+                        },
+                    },
                     specialCommodityValue: { select: { id: true, codeValue: true, description: true } },
                     productCategory: { select: { id: true, codeValue: true, description: true } },
                 },
@@ -342,11 +361,15 @@ assessmentRepository.findById = async (db, id, baseUrl = '') => {
         delete header.productId;
 
         if (Array.isArray(header.parameters)) {
+            await enrichParameterExtendedFields(header.parameters, db);
             header.parameters = header.parameters.map((p) => {
                 const docRes = resolveDocumentUrls(p.document, baseUrl);
-                const { documentUrl, documentPath, documentUrls, document, ...restParam } = p;
+                const { documentUrl, documentPath, documentUrls, document, selfRemark, ...restParam } = p;
                 return {
                     ...restParam,
+                    selfRating: p.selfRating ?? null,
+                    selfRemarks: p.selfRemarks ?? null,
+                    actionPlan: p.actionPlan ?? null,
                     answer: p.answer !== undefined ? p.answer : (p.remarks || null),
                     documents: docRes.list,
                 };
@@ -437,6 +460,34 @@ assessmentRepository.searchAssessments = async (db, { where = {}, page = 1, limi
 };
 
 /**
+ * Enriches assessment parameter rows with selfRating, selfRemarks, and actionPlan via raw SQL
+ * so values are returned even before Prisma Client regeneration.
+ */
+async function enrichParameterExtendedFields(parameters, client) {
+    if (!Array.isArray(parameters) || parameters.length === 0) return parameters;
+    const paramIds = [...new Set(parameters.map((p) => p?.id).filter(Boolean))];
+    if (paramIds.length === 0) return parameters;
+
+    const db = client || prisma;
+    try {
+        const rows = await (db.$queryRawUnsafe ? db : prisma).$queryRawUnsafe(
+            `SELECT id, "selfRating", "selfRemarks", "actionPlan" FROM "ASM_Assessment_Parameter" WHERE id = ANY($1::text[])`,
+            paramIds
+        );
+        const extraMap = new Map(rows.map((row) => [row.id, row]));
+        for (const p of parameters) {
+            if (!p) continue;
+            const extraRow = extraMap.get(p.id);
+            p.selfRating = extraRow?.selfRating ?? p.selfRating ?? null;
+            p.selfRemarks = extraRow?.selfRemarks ?? p.selfRemarks ?? null;
+            p.actionPlan = extraRow?.actionPlan ?? p.actionPlan ?? null;
+        }
+    } catch (_) {}
+
+    return parameters;
+}
+
+/**
  * Enriches assessment records with geoType, materialGroup, material, and geoName
  */
 assessmentRepository.enrichAssessmentRecords = async (records, client) => {
@@ -513,6 +564,11 @@ assessmentRepository.enrichAssessmentRecords = async (records, client) => {
             delete r.productId;
             delete r.product;
         }
+
+        const allParams = records.flatMap((r) => (Array.isArray(r.parameters) ? r.parameters : []));
+        if (allParams.length > 0) {
+            await enrichParameterExtendedFields(allParams, db);
+        }
     } catch (_) {}
 
     return records;
@@ -573,7 +629,7 @@ assessmentRepository.assignAuditor = async (tx, id, { auditorIds = [], remarks, 
  */
 assessmentRepository.updateParameterAudit = async (tx, parameterId, updateData) => {
     const parameterModel = getParameterModel(tx);
-    const { answer, ...prismaData } = updateData;
+    const { answer, selfRating, selfRemarks, actionPlan, ...prismaData } = updateData;
 
     const updated = await parameterModel.update({
         where: { id: parameterId },
@@ -584,18 +640,108 @@ assessmentRepository.updateParameterAudit = async (tx, parameterId, updateData) 
         },
     });
 
+    const rawSetClauses = [];
+    const rawParams = [];
+    let paramIdx = 1;
+
     if (answer !== undefined) {
-        await tx.$executeRawUnsafe(
-            `UPDATE "ASM_Assessment_Parameter" SET "answer" = $1, "updateAt" = NOW() WHERE "id" = $2`,
-            answer,
-            parameterId
-        );
+        rawSetClauses.push(`"answer" = $${paramIdx++}`);
+        rawParams.push(answer);
         updated.answer = answer;
     } else {
         updated.answer = updated.answer !== undefined ? updated.answer : (updated.remarks || null);
     }
 
+    if (selfRating !== undefined) {
+        rawSetClauses.push(`"selfRating" = $${paramIdx++}`);
+        rawParams.push(selfRating);
+        updated.selfRating = selfRating;
+    }
+
+    if (selfRemarks !== undefined) {
+        rawSetClauses.push(`"selfRemarks" = $${paramIdx++}`);
+        rawParams.push(selfRemarks);
+        updated.selfRemarks = selfRemarks;
+    }
+
+    if (actionPlan !== undefined) {
+        rawSetClauses.push(`"actionPlan" = $${paramIdx++}`);
+        rawParams.push(actionPlan);
+        updated.actionPlan = actionPlan;
+    }
+
+    if (rawSetClauses.length > 0) {
+        rawSetClauses.push(`"updateAt" = NOW()`);
+        rawParams.push(parameterId);
+        await tx.$executeRawUnsafe(
+            `UPDATE "ASM_Assessment_Parameter" SET ${rawSetClauses.join(', ')} WHERE "id" = $${paramIdx}`,
+            ...rawParams
+        );
+    }
+
     return updated;
+};
+
+/**
+ * Updates only the actionPlan field of a single assessment parameter row
+ */
+assessmentRepository.updateParameterActionPlan = async (tx, parameterId, actionPlan, updateBy = 'System') => {
+    await tx.$executeRawUnsafe(
+        `UPDATE "ASM_Assessment_Parameter" SET "actionPlan" = $1, "updateBy" = $2, "updateAt" = NOW() WHERE "id" = $3`,
+        actionPlan,
+        updateBy,
+        parameterId
+    );
+
+    return { id: parameterId, actionPlan };
+};
+
+/**
+ * Finds unique clients (MST_GBL_Client) for assessments assigned to a specific auditor
+ */
+assessmentRepository.findAssignedClientsByAuditor = async (db, auditorId) => {
+    const headerModel = getHeaderModel(db);
+    const clientModel = (db || prisma).MST_GBL_Client || (db || prisma).mST_GBL_Client;
+    if (!clientModel) {
+        throw AppError.internal('MST_GBL_Client model delegate not found in Prisma Client. Please run prisma generate.');
+    }
+
+    const assignedHeaders = await headerModel.findMany({
+        where: {
+            deleted: false,
+            OR: [
+                { auditorId },
+                { auditors: { some: { auditorId, deleted: false } } },
+            ],
+        },
+        distinct: ['clientId'],
+        select: { clientId: true },
+    });
+
+    const clientIds = [
+        ...new Set(
+            assignedHeaders
+                .map((h) => h.clientId)
+                .filter((id) => id !== null && id !== undefined)
+        ),
+    ];
+
+    if (clientIds.length === 0) {
+        return [];
+    }
+
+    return await clientModel.findMany({
+        where: { clientId: { in: clientIds } },
+        orderBy: { name: 'asc' },
+        include: {
+            shipper: {
+                select: { id: true, companyName: true, cin: true, isActive: true },
+            },
+            shipperType: {
+                select: { id: true, codeValue: true, description: true },
+            },
+        },
+    });
 };
 
 /**
@@ -704,6 +850,63 @@ assessmentRepository.softDeleteAssessment = async (tx, idOrIds, auditInfo = {}) 
             deletedBy,
         },
     });
+};
+
+const resolveShipperConfigUserKey = (user = {}) => {
+    if (user?.id) return String(user.id).trim();
+    if (user?.clientId) return `client_${user.clientId}`;
+    return 'default';
+};
+
+/**
+ * Persists the latest Shipper Report search weightageConfiguration and matched assessment IDs per user
+ */
+assessmentRepository.saveShipperWeightageConfig = async (db, user, weightageConfiguration = [], assessmentIds = []) => {
+    const client = db || prisma;
+    const userKey = resolveShipperConfigUserKey(user);
+    const clientId = user?.clientId ? Number(user.clientId) : null;
+    const configJson = JSON.stringify(Array.isArray(weightageConfiguration) ? weightageConfiguration : []);
+    const cleanIds = Array.isArray(assessmentIds) ? assessmentIds.map(String).filter(Boolean) : [];
+
+    await client.$executeRawUnsafe(
+        `INSERT INTO "ASM_Shipper_Report_Config" ("userId", "clientId", "weightageConfiguration", "assessmentIds", "updatedAt")
+         VALUES ($1, $2, $3::jsonb, $4::text[], NOW())
+         ON CONFLICT ("userId") DO UPDATE SET
+           "clientId" = EXCLUDED."clientId",
+           "weightageConfiguration" = EXCLUDED."weightageConfiguration",
+           "assessmentIds" = EXCLUDED."assessmentIds",
+           "updatedAt" = NOW()`,
+        userKey,
+        clientId,
+        configJson,
+        cleanIds
+    );
+};
+
+/**
+ * Retrieves the saved Shipper Report weightageConfiguration for a user
+ */
+assessmentRepository.getSavedShipperWeightageConfig = async (db, user, assessmentId = null, requireMatchingAssessment = false) => {
+    const client = db || prisma;
+    const userKey = resolveShipperConfigUserKey(user);
+
+    const rows = await client.$queryRawUnsafe(
+        `SELECT "weightageConfiguration", "assessmentIds" FROM "ASM_Shipper_Report_Config" WHERE "userId" = $1 LIMIT 1`,
+        userKey
+    );
+
+    if (!rows || rows.length === 0) return null;
+    const row = rows[0];
+    if (requireMatchingAssessment && assessmentId) {
+        const ids = Array.isArray(row.assessmentIds) ? row.assessmentIds : [];
+        if (!ids.includes(String(assessmentId))) {
+            return null;
+        }
+    }
+
+    return Array.isArray(row.weightageConfiguration) && row.weightageConfiguration.length > 0
+        ? row.weightageConfiguration
+        : null;
 };
 
 module.exports = assessmentRepository;

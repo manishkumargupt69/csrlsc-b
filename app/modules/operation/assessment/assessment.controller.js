@@ -2,6 +2,8 @@
 
 const path = require('path');
 const router = require('express').Router();
+const prisma = require('../../../shared/prisma/prisma');
+const AppError = require('../../../shared/errors/AppError');
 const { requestHandler } = require('../../../shared/http/reqHandler');
 const authService = require('../../../auth/auth.service');
 const { uploadDocument } = require('../../../shared/files/multerUploader');
@@ -13,6 +15,7 @@ const {
     validateCreateAssessment,
     validateAssignAuditor,
     validateAuditParameters,
+    validateUpdateActionPlan,
 } = require('./assessment.validator');
 
 const {
@@ -81,6 +84,18 @@ const {
  *         remarks:
  *           type: string
  *           example: "Meets compliance criteria"
+ *         selfRating:
+ *           type: number
+ *           nullable: true
+ *           example: 4
+ *         selfRemarks:
+ *           type: string
+ *           nullable: true
+ *           example: "Self-assessed as compliant"
+ *         actionPlan:
+ *           type: string
+ *           nullable: true
+ *           example: "Schedule driver license renewal audit within 30 days"
  *         documents:
  *           type: array
  *           items:
@@ -343,9 +358,34 @@ const {
  *           type: string
  *           nullable: true
  *           example: "Satisfactory compliance"
+ *         selfRating:
+ *           type: number
+ *           nullable: true
+ *           example: 4
+ *         selfRemarks:
+ *           type: string
+ *           nullable: true
+ *           example: "Self-assessed as compliant"
+ *         actionPlan:
+ *           type: string
+ *           nullable: true
+ *           example: "Schedule driver license renewal audit within 30 days"
  *         status:
  *           type: string
  *           example: "Audited"
+ *
+ * /assessment/assigned-clients:
+ *   get:
+ *     summary: Get unique clients for assessments assigned to the logged-in auditor
+ *     tags: [Assessment]
+ *     security:
+ *       - TokenAuth: []
+ *       - CompanyHeader: []
+ *       - RoleHeader: []
+ *       - BranchHeader: []
+ *     responses:
+ *       200:
+ *         description: Unique assigned clients fetched successfully
  *
  * /assessment/search-assessment:
  *   post:
@@ -531,6 +571,42 @@ const {
  *       200:
  *         description: Parameters audited successfully
  *
+ * /assessment/update-action-plan:
+ *   post:
+ *     summary: Update only actionPlan for assessment parameters
+ *     tags: [Assessment]
+ *     security:
+ *       - TokenAuth: []
+ *       - CompanyHeader: []
+ *       - RoleHeader: []
+ *       - BranchHeader: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [assessmentId, parameters]
+ *             properties:
+ *               assessmentId:
+ *                 type: string
+ *                 format: uuid
+ *               parameters:
+ *                 type: array
+ *                 items:
+ *                   type: object
+ *                   required: [id, actionPlan]
+ *                   properties:
+ *                     id:
+ *                       type: string
+ *                       format: uuid
+ *                     actionPlan:
+ *                       type: string
+ *                       nullable: true
+ *     responses:
+ *       200:
+ *         description: Action plan updated successfully
+ *
  * /assessment/update-assessment/{id}:
  *   put:
  *     summary: Update assessment header
@@ -643,6 +719,14 @@ const DEFAULT_ASSESSMENT_INCLUDE = {
             companyName: true,
             cin: true,
             address: true,
+            shipperTypeId: true,
+            shipperType: {
+                select: {
+                    id: true,
+                    codeValue: true,
+                    description: true,
+                },
+            },
         },
     },
     domain: {
@@ -668,6 +752,20 @@ const DEFAULT_ASSESSMENT_INCLUDE = {
             email: true,
             mobile: true,
             role: true,
+        },
+    },
+    auditors: {
+        where: { deleted: false },
+        include: {
+            auditor: {
+                select: {
+                    id: true,
+                    name: true,
+                    email: true,
+                    mobile: true,
+                    role: true,
+                },
+            },
         },
     },
     parameters: {
@@ -777,9 +875,55 @@ router.post('/search-assessment', requestHandler(async (req, res, next) => {
     const role = String(req.user?.role || '').trim().toLowerCase();
     const isSuperAdmin = role === 'super admin' || role === 'superadmin' || req.user?.isSuperAdmin === true;
     const isClient1000Or1001 = req.user?.clientId === 1000 || req.user?.clientId === 1001;
-    const isAdmin = isSuperAdmin || isClient1000Or1001 || role.includes('admin') || req.user?.isAdmin === true;
 
-    if (isSuperAdmin || isClient1000Or1001) {
+    // Check if role in header or user role is LSP Assessor
+    const headerRole = String(
+        req.headers['role'] ||
+        req.headers['rolename'] ||
+        req.headers['role-name'] ||
+        req.headers['role_name'] ||
+        ''
+    ).trim();
+
+    const userRoleStr = String(req.user?.role || req.user?.defaultRoleName || '').trim().toLowerCase();
+    let isLspAssessor =
+        userRoleStr === 'lsp assessor' ||
+        userRoleStr.includes('assessor') ||
+        headerRole.toLowerCase() === 'lsp assessor' ||
+        headerRole.toLowerCase().includes('assessor');
+
+    if (!isLspAssessor && /^[0-9a-fA-F-]{36}$/.test(headerRole)) {
+        try {
+            const roleDoc = await prisma.MST_GBL_Role.findUnique({
+                where: { id: headerRole },
+                select: { roleName: true },
+            });
+            if (roleDoc?.roleName && (roleDoc.roleName.toLowerCase() === 'lsp assessor' || roleDoc.roleName.toLowerCase().includes('assessor'))) {
+                isLspAssessor = true;
+            }
+        } catch (_) {}
+    }
+
+    const isAdmin = !isLspAssessor && (isSuperAdmin || isClient1000Or1001 || role.includes('admin') || req.user?.isAdmin === true);
+
+    if (isLspAssessor) {
+        // LSP Assessor must only see their own requests as an auditor
+        if (req.body.filters?.clientId !== undefined) {
+            req.body.clientId = req.body.filters.clientId;
+        } else if (req.body.clientId !== undefined) {
+            req.body.clientId = req.body.clientId;
+        } else {
+            delete req.body.clientId;
+        }
+
+        if (req.body.filters?.companyId !== undefined) {
+            req.body.companyId = req.body.filters.companyId;
+        } else if (req.body.companyId !== undefined) {
+            req.body.companyId = req.body.companyId;
+        } else {
+            delete req.body.companyId;
+        }
+    } else if (isSuperAdmin || isClient1000Or1001) {
         // Super Admin (1000) and Client 1001 can see requests of ALL clients
         if (req.body.filters?.clientId !== undefined) {
             req.body.clientId = req.body.filters.clientId;
@@ -808,7 +952,17 @@ router.post('/search-assessment', requestHandler(async (req, res, next) => {
         }
     }
 
-    if (!isAdmin && req.user?.id) {
+    if (isLspAssessor && req.user?.id) {
+        req.body._rawWhere = {
+            ...(req.body._rawWhere || {}),
+            AND: [
+                ...((req.body._rawWhere && Array.isArray(req.body._rawWhere.AND)) ? req.body._rawWhere.AND : []),
+                {
+                    auditors: { some: { auditorId: req.user.id } },
+                },
+            ],
+        };
+    } else if (!isAdmin && req.user?.id) {
         req.body._rawWhere = {
             ...(req.body._rawWhere || {}),
             AND: [
@@ -843,12 +997,7 @@ router.post('/search-assessment', requestHandler(async (req, res, next) => {
             ...(req.body._rawWhere || {}),
             AND: [
                 ...((req.body._rawWhere && Array.isArray(req.body._rawWhere.AND)) ? req.body._rawWhere.AND : []),
-                {
-                    OR: [
-                        { toBeCompletedBy: dateCondition },
-                        { createdAt: dateCondition },
-                    ],
-                },
+                { createdAt: dateCondition },
             ],
         };
         delete req.body.fromDate;
@@ -997,6 +1146,14 @@ const getAssessmentDetailsHandler = async (req) => {
         },
     };
 };
+
+router.get('/assigned-clients', requestHandler(async (req) => {
+    const clients = await assessmentService.getAssignedClients(req.user);
+    return {
+        message: 'Data Get Successfully',
+        data: clients,
+    };
+}));
 
 router.post(['/details-assessment/:id', '/details-assessment'], requestHandler(getAssessmentDetailsHandler));
 router.get(['/details-assessment/:id', '/details-assessment'], requestHandler(getAssessmentDetailsHandler));
@@ -1172,8 +1329,31 @@ router.put('/audit-parameters/:id', uploadDocument.any(), requestHandler(async (
     return await assessmentService.auditParameters(req.params.id, items, user);
 }));
 
-router.put('/update-assessment/:id', uploadDocument.array('files'), requestHandler(async (req) => {
+router.post('/update-action-plan', requestHandler(async (req) => {
+    const { assessmentId, parameters } = validateUpdateActionPlan(req.body);
+
+    const user = {
+        id: req.user?.id,
+        name: req.user?.name,
+        role: req.user?.role,
+        clientId: req.user?.clientId,
+        companyId: req.headers['company'],
+        baseUrl: getBaseUrl(req),
+    };
+
+    return await assessmentService.updateParameterActionPlans(assessmentId, parameters, user);
+}));
+
+router.put('/update-assessment/:id', uploadDocument.any(), requestHandler(async (req) => {
     const payload = parseAssessmentPayload(req.body);
+    let items = Array.isArray(payload.parameter)
+        ? payload.parameter
+        : (Array.isArray(payload.parameters) ? payload.parameters : null);
+    if (items && req.files && req.files.length > 0) {
+        items = mapUploadedFilesToParameters(items, req.files, req.body.filesMeta);
+        if (payload.parameter) payload.parameter = items;
+        if (payload.parameters) payload.parameters = items;
+    }
     const user = {
         id: req.user?.id,
         name: req.user?.name,
@@ -1269,6 +1449,13 @@ router.delete(['/delete-assessment/:id?', '/delete-assessment'], requestHandler(
  *           type: string
  *           format: uuid
  *       - in: query
+ *         name: clientId
+ *         required: false
+ *         schema:
+ *           type: integer
+ *           example: 1002
+ *         description: Filter by Client ID
+ *       - in: query
  *         name: format
  *         required: false
  *         schema:
@@ -1360,6 +1547,18 @@ router.delete(['/delete-assessment/:id?', '/delete-assessment'], requestHandler(
  *               subServiceId:
  *                 type: string
  *                 format: uuid
+ *               clientId:
+ *                 type: integer
+ *                 example: 1002
+ *                 description: Filter by Client ID
+ *               assessmentNo:
+ *                 type: string
+ *                 description: Filter by Assessment No (or use filters.assessmentNo)
+ *               filters:
+ *                 type: object
+ *                 additionalProperties: true
+ *                 example:
+ *                   assessmentNo: ["ASM20261200001"]
  *               format:
  *                 type: string
  *                 enum: [json, excel, pdf]
@@ -1374,288 +1573,325 @@ router.delete(['/delete-assessment/:id?', '/delete-assessment'], requestHandler(
  *       200:
  *         description: LSP Assessment Report or List fetched successfully
  */
-router.get(['/reports/lsp-assessment/:id', '/reports/lsp-assessment'], requestHandler(async (req, res) => {
-    const assessmentId = req.params?.id || req.query?.id || req.body?.id;
-    const format = String(req.query?.format || req.body?.format || '').toLowerCase();
-    const returnUrl = req.query?.returnUrl === 'true' || req.query?.save === 'true';
-    const fromDate = req.query?.fromDate || req.body?.fromDate;
-    const toDate = req.query?.toDate || req.body?.toDate;
+router.get(['/reports/lsp-assessment/:id', '/reports/lsp-assessment'], requestHandler((req, res) => handleAssessmentReportRequest(req, res, false, lspAssessmentReportConfig)));
+router.post(['/reports/lsp-assessment/:id?', '/reports/lsp-assessment'], requestHandler((req, res) => handleAssessmentReportRequest(req, res, true, lspAssessmentReportConfig)));
 
-    if (!assessmentId && (fromDate || toDate || !req.params?.id)) {
-        const isExport = format === 'excel' || format === 'pdf';
-        const listResult = await assessmentReportService.getLspAssessmentList({
-            fromDate,
-            toDate,
-            lspId: req.query?.lspId || req.body?.lspId,
-            serviceId: req.query?.serviceId || req.body?.serviceId,
-            subServiceId: req.query?.subServiceId || req.body?.subServiceId,
-            page: req.query?.page || req.body?.page,
-            limit: isExport ? 10000 : (req.query?.limit || req.body?.limit),
-        }, req.user);
-
-        if (format === 'excel') {
-            const wb = await assessmentReportService.buildLspAssessmentListWorkbook(listResult, { fromDate, toDate });
-            if (returnUrl) {
-                const fileUrl = await assessmentReportService.saveExcelReport(wb, `LSP_Assessments_${fromDate || 'all'}_${toDate || 'all'}`);
-                return {
-                    message: 'Excel report generated successfully',
-                    data: {
-                        fileUrl,
-                        downloadUrl: `${req.protocol}://${req.get('host')}${fileUrl}`,
-                        fileName: path.basename(fileUrl),
-                        totalRecords: listResult.data?.totalRecords || 0,
-                    },
-                };
-            }
-            return await assessmentReportService.streamExcelResponse(wb, `LSP_Assessments_${fromDate || 'all'}_${toDate || 'all'}`, res);
-        }
-
-        if (format === 'pdf') {
-            const doc = await assessmentReportService.buildLspAssessmentListPdf(listResult, { fromDate, toDate });
-            if (returnUrl) {
-                const fileUrl = await assessmentReportService.savePdfReport(doc, `LSP_Assessments_${fromDate || 'all'}_${toDate || 'all'}`);
-                return {
-                    message: 'PDF report generated successfully',
-                    data: {
-                        fileUrl,
-                        downloadUrl: `${req.protocol}://${req.get('host')}${fileUrl}`,
-                        fileName: path.basename(fileUrl),
-                        totalRecords: listResult.data?.totalRecords || 0,
-                    },
-                };
-            }
-            return await assessmentReportService.streamPdfResponse(doc, `LSP_Assessments_${fromDate || 'all'}_${toDate || 'all'}`, res);
-        }
-
-        return listResult;
-    }
-
-    if (!assessmentId) {
-        throw AppError.badRequest('Assessment ID or date range (fromDate & toDate) is required');
-    }
-
-    const data = await assessmentReportService.getLspAssessmentReport(assessmentId, req.user);
-
+/**
+ * @swagger
+ * /assessment/reports/lsp-gap/{id}:
+ *   get:
+ *     summary: Fetch LSP Gap Report (Parameters where rating < 6) or list assessments
+ *     tags: [Assessment]
+ *     security:
+ *       - TokenAuth: []
+ *       - CompanyHeader: []
+ *       - RoleHeader: []
+ *       - BranchHeader: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: false
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *         description: Assessment Header ID (optional when filtering by date range / list)
+ *       - in: query
+ *         name: fromDate
+ *         schema:
+ *           type: string
+ *           format: date
+ *         description: Start date filter (YYYY-MM-DD)
+ *       - in: query
+ *         name: toDate
+ *         schema:
+ *           type: string
+ *           format: date
+ *         description: End date filter (YYYY-MM-DD)
+ *       - in: query
+ *         name: lspId
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *       - in: query
+ *         name: serviceId
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *       - in: query
+ *         name: subServiceId
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *       - in: query
+ *         name: clientId
+ *         schema:
+ *           type: integer
+ *           example: 1002
+ *         description: Filter by Client ID
+ *       - in: query
+ *         name: format
+ *         schema:
+ *           type: string
+ *           enum: [json, excel, pdf]
+ *         description: Set to excel to download XLSX file, or pdf to download PDF file
+ *       - in: query
+ *         name: returnUrl
+ *         schema:
+ *           type: boolean
+ *         description: When true, saves file and returns URL instead of streaming binary
+ *     responses:
+ *       200:
+ *         description: LSP Gap Report or List fetched successfully
+ *
+ * /assessment/reports/lsp-gap:
+ *   post:
+ *     summary: Fetch LSP Gap Report or List via POST (JSON, Excel, or PDF)
+ *     tags: [Assessment]
+ *     security:
+ *       - TokenAuth: []
+ *       - CompanyHeader: []
+ *       - RoleHeader: []
+ *       - BranchHeader: []
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               id:
+ *                 type: string
+ *                 format: uuid
+ *                 description: Assessment Header ID (for single assessment gap report)
+ *               fromDate:
+ *                 type: string
+ *                 format: date
+ *               toDate:
+ *                 type: string
+ *                 format: date
+ *               lspId:
+ *                 type: string
+ *                 format: uuid
+ *               serviceId:
+ *                 type: string
+ *                 format: uuid
+ *               subServiceId:
+ *                 type: string
+ *                 format: uuid
+ *               clientId:
+ *                 type: integer
+ *                 example: 1002
+ *                 description: Filter by Client ID
+ *               assessmentNo:
+ *                 type: string
+ *                 description: Filter by Assessment No (or use filters.assessmentNo)
+ *               filters:
+ *                 type: object
+ *                 additionalProperties: true
+ *                 example:
+ *                   assessmentNo: ["ASM20261200001"]
+ *               format:
+ *                 type: string
+ *                 enum: [json, excel, pdf]
+ *                 description: Set to excel to download XLSX file, or pdf to download PDF file
+ *               stream:
+ *                 type: boolean
+ *                 description: When true, streams binary file instead of returning fileUrl
+ *               page:
+ *                 type: integer
+ *                 example: 1
+ *               limit:
+ *                 type: integer
+ *                 example: 50
+ *     responses:
+ *       200:
+ *         description: LSP Gap Report or List fetched successfully
+ */
+const exportReportResponse = async ({ req, res, format, shouldStream, fileBaseName, buildWb, buildPdf, extraData = {} }) => {
     if (format === 'excel') {
-        const wb = await assessmentReportService.buildLspAssessmentReportWorkbook(data);
-        if (returnUrl) {
-            const fileUrl = await assessmentReportService.saveExcelReport(wb, `LSP_Assessment_Report_${data.header.assessmentNo || assessmentId}`);
-            return {
-                message: 'Excel report generated successfully',
-                data: {
-                    fileUrl,
-                    downloadUrl: `${req.protocol}://${req.get('host')}${fileUrl}`,
-                    fileName: path.basename(fileUrl),
-                },
-            };
+        const wb = await buildWb();
+        if (shouldStream) {
+            return await assessmentReportService.streamExcelResponse(wb, fileBaseName, res);
         }
-        return await assessmentReportService.streamExcelResponse(wb, `LSP_Assessment_Report_${data.header.assessmentNo || assessmentId}`, res);
-    }
-    if (format === 'pdf') {
-        const doc = await assessmentReportService.buildLspAssessmentReportPdf(data);
-        if (returnUrl) {
-            const fileUrl = await assessmentReportService.savePdfReport(doc, `LSP_Assessment_Report_${data.header.assessmentNo || assessmentId}`);
-            return {
-                message: 'PDF report generated successfully',
-                data: {
-                    fileUrl,
-                    downloadUrl: `${req.protocol}://${req.get('host')}${fileUrl}`,
-                    fileName: path.basename(fileUrl),
-                },
-            };
-        }
-        return await assessmentReportService.streamPdfResponse(doc, `LSP_Assessment_Report_${data.header.assessmentNo || assessmentId}`, res);
-    }
-
-    return data;
-}));
-
-router.post(['/reports/lsp-assessment/:id?', '/reports/lsp-assessment'], requestHandler(async (req, res) => {
-    const assessmentId = req.params?.id || req.body?.id || req.query?.id;
-    const format = String(req.body?.format || req.query?.format || '').toLowerCase();
-    const stream = req.body?.stream === true || req.query?.stream === 'true';
-    const fromDate = req.body?.fromDate || req.query?.fromDate;
-    const toDate = req.body?.toDate || req.query?.toDate;
-
-    if (!assessmentId && (fromDate || toDate || !req.params?.id)) {
-        const isExport = format === 'excel' || format === 'pdf';
-        const listResult = await assessmentReportService.getLspAssessmentList({
-            fromDate,
-            toDate,
-            lspId: req.body?.lspId || req.query?.lspId,
-            serviceId: req.body?.serviceId || req.query?.serviceId,
-            subServiceId: req.body?.subServiceId || req.query?.subServiceId,
-            page: req.body?.page || req.query?.page,
-            limit: isExport ? 10000 : (req.body?.limit || req.query?.limit),
-        }, req.user);
-
-        if (format === 'excel') {
-            const wb = await assessmentReportService.buildLspAssessmentListWorkbook(listResult, { fromDate, toDate });
-            if (stream) {
-                return await assessmentReportService.streamExcelResponse(wb, `LSP_Assessments_${fromDate || 'all'}_${toDate || 'all'}`, res);
-            }
-            const fileUrl = await assessmentReportService.saveExcelReport(wb, `LSP_Assessments_${fromDate || 'all'}_${toDate || 'all'}`);
-            return {
-                message: 'Excel report generated successfully',
-                data: {
-                    fileUrl,
-                    downloadUrl: `${req.protocol}://${req.get('host')}${fileUrl}`,
-                    fileName: path.basename(fileUrl),
-                    totalRecords: listResult.data?.totalRecords || 0,
-                },
-            };
-        }
-
-        if (format === 'pdf') {
-            const doc = await assessmentReportService.buildLspAssessmentListPdf(listResult, { fromDate, toDate });
-            if (stream) {
-                return await assessmentReportService.streamPdfResponse(doc, `LSP_Assessments_${fromDate || 'all'}_${toDate || 'all'}`, res);
-            }
-            const fileUrl = await assessmentReportService.savePdfReport(doc, `LSP_Assessments_${fromDate || 'all'}_${toDate || 'all'}`);
-            return {
-                message: 'PDF report generated successfully',
-                data: {
-                    fileUrl,
-                    downloadUrl: `${req.protocol}://${req.get('host')}${fileUrl}`,
-                    fileName: path.basename(fileUrl),
-                    totalRecords: listResult.data?.totalRecords || 0,
-                },
-            };
-        }
-
-        return listResult;
-    }
-
-    if (!assessmentId) {
-        throw AppError.badRequest('Assessment ID or date range (fromDate & toDate) is required');
-    }
-
-    const data = await assessmentReportService.getLspAssessmentReport(assessmentId, req.user);
-
-    if (format === 'excel') {
-        const wb = await assessmentReportService.buildLspAssessmentReportWorkbook(data);
-        if (stream) {
-            return await assessmentReportService.streamExcelResponse(wb, `LSP_Assessment_Report_${data.header.assessmentNo || assessmentId}`, res);
-        }
-        const fileUrl = await assessmentReportService.saveExcelReport(wb, `LSP_Assessment_Report_${data.header.assessmentNo || assessmentId}`);
+        const fileUrl = await assessmentReportService.saveExcelReport(wb, fileBaseName);
         return {
             message: 'Excel report generated successfully',
             data: {
                 fileUrl,
                 downloadUrl: `${req.protocol}://${req.get('host')}${fileUrl}`,
                 fileName: path.basename(fileUrl),
+                ...extraData,
             },
         };
     }
+
     if (format === 'pdf') {
-        const doc = await assessmentReportService.buildLspAssessmentReportPdf(data);
-        if (stream) {
-            return await assessmentReportService.streamPdfResponse(doc, `LSP_Assessment_Report_${data.header.assessmentNo || assessmentId}`, res);
+        const doc = await buildPdf();
+        if (shouldStream) {
+            return await assessmentReportService.streamPdfResponse(doc, fileBaseName, res);
         }
-        const fileUrl = await assessmentReportService.savePdfReport(doc, `LSP_Assessment_Report_${data.header.assessmentNo || assessmentId}`);
+        const fileUrl = await assessmentReportService.savePdfReport(doc, fileBaseName);
         return {
             message: 'PDF report generated successfully',
             data: {
                 fileUrl,
                 downloadUrl: `${req.protocol}://${req.get('host')}${fileUrl}`,
                 fileName: path.basename(fileUrl),
+                ...extraData,
             },
         };
     }
 
-    return data;
-}));
+    return null;
+};
 
-/**
- * @swagger
- * /assessment/reports/lsp-gap/{id}:
- *   get:
- *     summary: Fetch LSP Gap Report (Parameters where rating < 6)
- *     tags: [Assessment]
- *     security:
- *       - TokenAuth: []
- *       - CompanyHeader: []
- *       - RoleHeader: []
- *       - BranchHeader: []
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema:
- *           type: string
- *           format: uuid
- *         description: Assessment Header ID
- *       - in: query
- *         name: format
- *         schema:
- *           type: string
- *           enum: [json, excel]
- *         description: Set to excel to download XLSX file
- *     responses:
- *       200:
- *         description: LSP Gap Report fetched successfully
- *
- * /assessment/reports/lsp-gap:
- *   post:
- *     summary: Fetch LSP Gap Report via POST (JSON or Excel)
- *     tags: [Assessment]
- *     security:
- *       - TokenAuth: []
- *       - CompanyHeader: []
- *       - RoleHeader: []
- *       - BranchHeader: []
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required:
- *               - id
- *             properties:
- *               id:
- *                 type: string
- *                 format: uuid
- *                 description: Assessment Header ID
- *               format:
- *                 type: string
- *                 enum: [json, excel]
- *                 description: Set to excel to download XLSX file
- *     responses:
- *       200:
- *         description: LSP Gap Report fetched successfully
- */
-router.get(['/reports/lsp-gap/:id', '/reports/lsp-gap'], requestHandler(async (req, res) => {
-    const assessmentId = req.params.id || req.query.id || req.body?.id;
-    const format = String(req.query.format || req.body?.format || '').toLowerCase();
-    const data = await assessmentReportService.getLspGapReport(assessmentId, req.user);
+const parseFiltersObject = (val) => {
+    if (!val) return {};
+    if (typeof val === 'string') {
+        try {
+            const parsed = JSON.parse(val);
+            return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+        } catch (_) {
+            return {};
+        }
+    }
+    return (typeof val === 'object' && !Array.isArray(val)) ? val : {};
+};
 
-    if (format === 'excel') {
-        const wb = await assessmentReportService.buildLspGapReportWorkbook(data);
-        return await assessmentReportService.streamExcelResponse(wb, `LSP_Gap_Report_${data.header.assessmentNo || assessmentId}`, res);
+const resolveRequestedFormat = (pick, defaultFormat = '') => {
+    const isBoolTrue = (val) => val === true || String(val).toLowerCase() === 'true';
+    if (isBoolTrue(pick('pdf')) || isBoolTrue(pick('Pdf'))) return 'pdf';
+    if (isBoolTrue(pick('excel')) || isBoolTrue(pick('Excel'))) return 'excel';
+    return String(pick('format') || defaultFormat || '').toLowerCase();
+};
+
+const handleAssessmentReportRequest = async (req, res, isPost, config) => {
+    const srcPrimary = isPost ? req.body : req.query;
+    const srcFallback = isPost ? req.query : req.body;
+    const primaryFilters = parseFiltersObject(srcPrimary?.filters);
+    const fallbackFilters = parseFiltersObject(srcFallback?.filters);
+    const mergedFilters = { ...fallbackFilters, ...primaryFilters };
+    const pick = (key) => srcPrimary?.[key] ?? primaryFilters?.[key] ?? srcFallback?.[key] ?? fallbackFilters?.[key];
+
+    const assessmentId = req.params?.id || pick('id') || pick('assessmentId');
+    const rawFormat = pick('format');
+    const format = resolveRequestedFormat(pick, config.defaultFormat);
+    if (
+        format &&
+        format !== 'json' &&
+        Array.isArray(config.allowedExportFormats) &&
+        !config.allowedExportFormats.includes(format)
+    ) {
+        throw AppError.badRequest(
+            `${rawFormat || format} format is not supported for ${config.listTitle || 'this report'}. Only ${config.allowedExportFormats.map((f) => f.toUpperCase()).join(', ')} format is supported.`
+        );
+    }
+    const shouldStream = isPost
+        ? (req.body?.stream === true || req.query?.stream === 'true')
+        : !(req.query?.returnUrl === 'true' || req.query?.save === 'true');
+
+    const fromDate = pick('fromDate');
+    const toDate = pick('toDate');
+
+    if (!assessmentId && (fromDate || toDate || !req.params?.id)) {
+        const isExport = format === 'excel' || format === 'pdf';
+        const listResult = await assessmentReportService.getLspAssessmentList({
+            fromDate,
+            toDate,
+            lspId: pick('lspId'),
+            serviceId: pick('serviceId'),
+            subServiceId: pick('subServiceId'),
+            clientId: pick('clientId'),
+            assessmentNo: pick('assessmentNo'),
+            weightages: pick('weightages'),
+            coreParameters: pick('coreParameters'),
+            filters: mergedFilters,
+            format,
+            includeDetails: isExport || pick('includeDetails') === true || pick('includeDetails') === 'true',
+            reportType: config.reportType || 'assessment',
+            page: pick('page'),
+            limit: isExport ? 10000 : pick('limit'),
+        }, req.user);
+
+        const exported = await exportReportResponse({
+            req,
+            res,
+            format,
+            shouldStream,
+            fileBaseName: `${config.listFilePrefix}_${fromDate || 'all'}_${toDate || 'all'}`,
+            buildWb: () => assessmentReportService.buildLspAssessmentListWorkbook(listResult, { fromDate, toDate }, config.listTitle),
+            buildPdf: async () => {
+                if (typeof config.buildListPdf === 'function') {
+                    return await config.buildListPdf(listResult, pick('weightages'), req.user);
+                }
+                return await assessmentReportService.buildLspAssessmentListPdf(listResult, { fromDate, toDate }, config.listTitle);
+            },
+            extraData: { totalRecords: listResult.data?.totalRecords || 0 },
+        });
+        return exported || listResult;
     }
 
-    return data;
-}));
-
-router.post(['/reports/lsp-gap/:id?', '/reports/lsp-gap'], requestHandler(async (req, res) => {
-    const assessmentId = req.params.id || req.body?.id || req.query.id;
-    const format = String(req.body?.format || req.query.format || '').toLowerCase();
-    const data = await assessmentReportService.getLspGapReport(assessmentId, req.user);
-
-    if (format === 'excel') {
-        const wb = await assessmentReportService.buildLspGapReportWorkbook(data);
-        return await assessmentReportService.streamExcelResponse(wb, `LSP_Gap_Report_${data.header.assessmentNo || assessmentId}`, res);
+    if (!assessmentId) {
+        throw AppError.badRequest('Assessment ID or date range (fromDate & toDate) is required');
     }
 
-    return data;
-}));
+    const customWeightsInput = pick('weightages') ?? pick('coreParameters');
+    const data = await config.fetchReport(assessmentId, req.user, customWeightsInput, format);
+    const exported = await exportReportResponse({
+        req,
+        res,
+        format,
+        shouldStream,
+        fileBaseName: `${config.singleFilePrefix}_${data.header?.assessmentNo || data.assessmentNo || assessmentId}`,
+        buildWb: () => config.buildWorkbook(data),
+        buildPdf: () => config.buildPdf(data),
+    });
+    return exported || data;
+};
+
+const lspAssessmentReportConfig = {
+    reportType: 'assessment',
+    listTitle: 'LSP ASSESSMENTS REPORT',
+    listFilePrefix: 'LSP_Assessments',
+    singleFilePrefix: 'LSP_Assessment_Report',
+    fetchReport: (id, user) => assessmentReportService.getLspAssessmentReport(id, user),
+    buildWorkbook: (data) => assessmentReportService.buildLspAssessmentReportWorkbook(data),
+    buildPdf: (data) => assessmentReportService.buildLspAssessmentReportPdf(data),
+};
+
+const lspGapReportConfig = {
+    reportType: 'gap',
+    listTitle: 'LSP GAP REPORT',
+    listFilePrefix: 'LSP_Gap_Assessments',
+    singleFilePrefix: 'LSP_Gap_Report',
+    fetchReport: (id, user) => assessmentReportService.getLspGapReport(id, user),
+    buildWorkbook: (data) => assessmentReportService.buildLspGapReportWorkbook(data),
+    buildPdf: (data) => assessmentReportService.buildLspGapReportPdf(data),
+};
+
+const lspCertificateReportConfig = {
+    reportType: 'certificate',
+    listTitle: 'LSP CERTIFICATE',
+    listFilePrefix: 'LSP_Certificate_Assessments',
+    singleFilePrefix: 'LSP_Certificate',
+    defaultFormat: 'pdf',
+    allowedExportFormats: ['pdf'],
+    fetchReport: (id, user, customWeights, format) => assessmentReportService.getLspCertificate(id, user, customWeights, { format }),
+    buildPdf: (data) => assessmentReportService.buildLspCertificatePdf(data),
+    buildListPdf: async (listResult) => {
+        const items = listResult.data?.data || [];
+        return await assessmentReportService.buildLspCertificatePdf(items);
+    },
+};
+
+router.get(['/reports/lsp-gap/:id', '/reports/lsp-gap'], requestHandler((req, res) => handleAssessmentReportRequest(req, res, false, lspGapReportConfig)));
+router.post(['/reports/lsp-gap/:id?', '/reports/lsp-gap'], requestHandler((req, res) => handleAssessmentReportRequest(req, res, true, lspGapReportConfig)));
 
 /**
  * @swagger
  * /assessment/reports/lsp-certificate/{id}:
  *   get:
- *     summary: Fetch LSP Certificate with Core Parameters Weighted Scores & Rating
+ *     summary: Fetch LSP Certificate with Core Parameters Weighted Scores & Rating, or list assessments
  *     tags: [Assessment]
  *     security:
  *       - TokenAuth: []
@@ -1665,24 +1901,60 @@ router.post(['/reports/lsp-gap/:id?', '/reports/lsp-gap'], requestHandler(async 
  *     parameters:
  *       - in: path
  *         name: id
- *         required: true
+ *         required: false
  *         schema:
  *           type: string
  *           format: uuid
- *         description: Assessment Header ID
+ *         description: Assessment Header ID (optional when filtering by date range / list)
+ *       - in: query
+ *         name: fromDate
+ *         schema:
+ *           type: string
+ *           format: date
+ *       - in: query
+ *         name: toDate
+ *         schema:
+ *           type: string
+ *           format: date
+ *       - in: query
+ *         name: lspId
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *       - in: query
+ *         name: serviceId
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *       - in: query
+ *         name: subServiceId
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *       - in: query
+ *         name: weightages
+ *         schema:
+ *           type: string
+ *         description: Optional JSON string overriding Core Group weights
  *       - in: query
  *         name: format
  *         schema:
  *           type: string
- *           enum: [json, excel]
- *         description: Set to excel to download XLSX file
+ *           enum: [pdf, json]
+ *           default: pdf
+ *         description: Generates certificate PDF by default (or JSON when format=json). Excel is not supported.
+ *       - in: query
+ *         name: returnUrl
+ *         schema:
+ *           type: boolean
+ *         description: When true, saves file and returns URL instead of streaming binary
  *     responses:
  *       200:
- *         description: LSP Certificate fetched successfully
+ *         description: LSP Certificate PDF or JSON fetched successfully
  *
  * /assessment/reports/lsp-certificate:
  *   post:
- *     summary: Fetch LSP Certificate via POST with optional custom weightages (JSON or Excel)
+ *     summary: Generate LSP Certificate PDF (single or list) via POST with optional custom weightages
  *     tags: [Assessment]
  *     security:
  *       - TokenAuth: []
@@ -1690,55 +1962,66 @@ router.post(['/reports/lsp-gap/:id?', '/reports/lsp-gap'], requestHandler(async 
  *       - RoleHeader: []
  *       - BranchHeader: []
  *     requestBody:
- *       required: true
+ *       required: false
  *       content:
  *         application/json:
  *           schema:
  *             type: object
- *             required:
- *               - id
  *             properties:
  *               id:
  *                 type: string
  *                 format: uuid
  *                 description: Assessment Header ID
+ *               fromDate:
+ *                 type: string
+ *                 format: date
+ *               toDate:
+ *                 type: string
+ *                 format: date
+ *               lspId:
+ *                 type: string
+ *                 format: uuid
+ *               serviceId:
+ *                 type: string
+ *                 format: uuid
+ *               subServiceId:
+ *                 type: string
+ *                 format: uuid
+ *               clientId:
+ *                 type: integer
+ *                 example: 1002
+ *                 description: Filter by Client ID
+ *               assessmentNo:
+ *                 type: string
+ *                 description: Filter by Assessment No (or use filters.assessmentNo)
+ *               filters:
+ *                 type: object
+ *                 additionalProperties: true
+ *                 example:
+ *                   assessmentNo: ["ASM20261200001"]
  *               format:
  *                 type: string
- *                 enum: [json, excel]
+ *                 enum: [pdf, json]
+ *                 default: pdf
+ *                 description: Certificate PDF is generated by default (pass json for raw JSON data; Excel is not supported)
+ *               stream:
+ *                 type: boolean
+ *                 description: When true, streams binary file instead of returning fileUrl
  *               weightages:
  *                 type: object
  *                 description: 'Optional override for Core Group weights (e.g. 1: 40, 2: 25, 3: 0, 4: 20, 5: 15)'
+ *               page:
+ *                 type: integer
+ *                 example: 1
+ *               limit:
+ *                 type: integer
+ *                 example: 50
  *     responses:
  *       200:
- *         description: LSP Certificate fetched successfully
+ *         description: LSP Certificate or List fetched successfully
  */
-router.get(['/reports/lsp-certificate/:id', '/reports/lsp-certificate'], requestHandler(async (req, res) => {
-    const assessmentId = req.params.id || req.query.id || req.body?.id;
-    const format = String(req.query.format || req.body?.format || '').toLowerCase();
-    const customWeights = req.query.weightages;
-    const data = await assessmentReportService.getLspCertificate(assessmentId, req.user, customWeights);
-
-    if (format === 'excel') {
-        const wb = await assessmentReportService.buildLspCertificateWorkbook(data);
-        return await assessmentReportService.streamExcelResponse(wb, `LSP_Certificate_${data.header.assessmentNo || assessmentId}`, res);
-    }
-
-    return data;
-}));
-
-router.post(['/reports/lsp-certificate/:id?', '/reports/lsp-certificate'], requestHandler(async (req, res) => {
-    const assessmentId = req.params.id || req.body?.id || req.query.id;
-    const format = String(req.body?.format || req.query.format || '').toLowerCase();
-    const customWeights = req.body?.weightages || req.query.weightages;
-    const data = await assessmentReportService.getLspCertificate(assessmentId, req.user, customWeights);
-
-    if (format === 'excel') {
-        const wb = await assessmentReportService.buildLspCertificateWorkbook(data);
-        return await assessmentReportService.streamExcelResponse(wb, `LSP_Certificate_${data.header.assessmentNo || assessmentId}`, res);
-    }
-
-    return data;
-}));
+router.get(['/reports/lsp-certificate/:id', '/reports/lsp-certificate'], requestHandler((req, res) => handleAssessmentReportRequest(req, res, false, lspCertificateReportConfig)));
+router.post(['/reports/lsp-certificate/:id?', '/reports/lsp-certificate'], requestHandler((req, res) => handleAssessmentReportRequest(req, res, true, lspCertificateReportConfig)));
 
 /**
  * @swagger
@@ -1791,10 +2074,32 @@ router.post(['/reports/lsp-certificate/:id?', '/reports/lsp-certificate'], reque
  *                   clientSpecific:
  *                     type: number
  *                     example: 15
+ *               coreParameters:
+ *                 type: array
+ *                 description: Optional array of core parameter group weightages & remarks
+ *                 items:
+ *                   type: object
+ *                   properties:
+ *                     id:
+ *                       type: string
+ *                       format: uuid
+ *                     codeValue:
+ *                       type: string
+ *                     weightage:
+ *                       type: number
+ *                     remarks:
+ *                       type: string
+ *               selectedAssessmentId:
+ *                 type: string
+ *                 format: uuid
+ *                 description: Optional Assessment ID to include the Selected LSP Certificate inline
  *               format:
  *                 type: string
- *                 enum: [json, excel]
- *                 description: Set to excel to download XLSX file
+ *                 enum: [json, excel, pdf]
+ *                 description: Set to excel to download XLSX file, or pdf to download PDF file
+ *               stream:
+ *                 type: boolean
+ *                 description: When true, streams binary file instead of returning fileUrl
  *     responses:
  *       200:
  *         description: Ranked LSP list fetched successfully
@@ -1823,48 +2128,109 @@ router.post(['/reports/lsp-certificate/:id?', '/reports/lsp-certificate'], reque
  *           type: string
  *         description: Comma-separated Domain IDs
  *       - in: query
+ *         name: weightages
+ *         schema:
+ *           type: string
+ *         description: Optional JSON string overriding Core Group weights
+ *       - in: query
+ *         name: selectedAssessmentId
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *         description: Optional Assessment ID to include the Selected LSP Certificate inline
+ *       - in: query
  *         name: format
  *         schema:
  *           type: string
- *           enum: [json, excel]
+ *           enum: [json, excel, pdf]
+ *       - in: query
+ *         name: returnUrl
+ *         schema:
+ *           type: boolean
+ *         description: When true, saves file and returns URL instead of streaming binary
  *     responses:
  *       200:
  *         description: Ranked LSP list fetched successfully
  */
-router.post(['/reports/shipper', '/reports/shipper-report'], requestHandler(async (req, res) => {
-    const filters = {
-        serviceId: req.body?.serviceId || req.query?.serviceId,
-        subServiceIds: req.body?.subServiceIds || (req.query?.subServiceIds ? req.query.subServiceIds.split(',') : []),
-        domainIds: req.body?.domainIds || (req.query?.domainIds ? req.query.domainIds.split(',') : []),
-        weightages: req.body?.weightages || req.query?.weightages || {},
-    };
-    const format = String(req.body?.format || req.query?.format || '').toLowerCase();
-    const data = await assessmentReportService.getShipperReport(filters, req.user);
+const handleShipperReportRequest = async (req, res, isPost) => {
+    const srcPrimary = isPost ? req.body : req.query;
+    const srcFallback = isPost ? req.query : req.body;
+    const primaryFilters = parseFiltersObject(srcPrimary?.filters);
+    const fallbackFilters = parseFiltersObject(srcFallback?.filters);
+    const mergedFilters = { ...fallbackFilters, ...primaryFilters };
+    const pick = (key) => srcPrimary?.[key] ?? primaryFilters?.[key] ?? srcFallback?.[key] ?? fallbackFilters?.[key];
 
-    if (format === 'excel') {
-        const wb = await assessmentReportService.buildShipperReportWorkbook(data);
-        return await assessmentReportService.streamExcelResponse(wb, 'Shipper_Report', res);
+    const parseIds = (val) => {
+        if (Array.isArray(val)) return val;
+        if (typeof val === 'string' && val.trim()) return val.split(',').map((s) => s.trim()).filter(Boolean);
+        return [];
+    };
+
+    const selectedAssessmentId = req.params?.id || pick('selectedAssessmentId') || pick('assessmentId') || pick('id');
+    const assessmentNo = pick('assessmentNo');
+    const format = resolveRequestedFormat(pick);
+    const shouldStream = isPost
+        ? (req.body?.stream === true || req.query?.stream === 'true')
+        : !(req.query?.returnUrl === 'true' || req.query?.save === 'true');
+
+    if (format === 'pdf' && (selectedAssessmentId || assessmentNo) && !pick('serviceId')) {
+        const customWeightsInput = pick('weightages') ?? pick('coreParameters');
+        if (selectedAssessmentId) {
+            const certData = await assessmentReportService.getShipperSelectedCertificate(selectedAssessmentId, req.user, customWeightsInput);
+            return await exportReportResponse({
+                req,
+                res,
+                format: 'pdf',
+                shouldStream,
+                fileBaseName: `LSP_Certificate_${certData.assessmentNo || selectedAssessmentId}`,
+                buildPdf: () => assessmentReportService.buildLspCertificatePdf(certData),
+            });
+        }
+
+        const certList = await assessmentReportService.getShipperSelectedCertificatesByFilter({
+            assessmentNo,
+            clientId: pick('clientId'),
+            fromDate: pick('fromDate'),
+            toDate: pick('toDate'),
+            filters: mergedFilters,
+        }, req.user, customWeightsInput);
+
+        const singleNo = certList.length === 1 ? certList[0].assessmentNo : null;
+        return await exportReportResponse({
+            req,
+            res,
+            format: 'pdf',
+            shouldStream,
+            fileBaseName: singleNo ? `LSP_Certificate_${singleNo}` : 'LSP_Certificate_Assessments',
+            buildPdf: () => assessmentReportService.buildLspCertificatePdf(certList),
+            extraData: { totalRecords: certList.length },
+        });
     }
 
-    return data;
-}));
-
-router.get(['/reports/shipper', '/reports/shipper-report'], requestHandler(async (req, res) => {
     const filters = {
-        serviceId: req.query?.serviceId,
-        subServiceIds: req.query?.subServiceIds ? req.query.subServiceIds.split(',') : [],
-        domainIds: req.query?.domainIds ? req.query.domainIds.split(',') : [],
-        weightages: req.query?.weightages ? JSON.parse(req.query.weightages) : {},
+        serviceId: pick('serviceId'),
+        subServiceIds: parseIds(pick('subServiceIds')),
+        domainIds: parseIds(pick('domainIds')),
+        weightages: pick('weightages') || {},
+        coreParameters: pick('coreParameters') || null,
+        selectedAssessmentId,
+        clientId: pick('clientId'),
     };
-    const format = String(req.query?.format || '').toLowerCase();
+
     const data = await assessmentReportService.getShipperReport(filters, req.user);
+    const exported = await exportReportResponse({
+        req,
+        res,
+        format,
+        shouldStream,
+        fileBaseName: 'Shipper_Report',
+        buildWb: () => assessmentReportService.buildShipperReportWorkbook(data),
+        buildPdf: () => assessmentReportService.buildShipperReportPdf(data),
+    });
+    return exported || data;
+};
 
-    if (format === 'excel') {
-        const wb = await assessmentReportService.buildShipperReportWorkbook(data);
-        return await assessmentReportService.streamExcelResponse(wb, 'Shipper_Report', res);
-    }
-
-    return data;
-}));
+router.post(['/reports/shipper/:id?', '/reports/shipper-report/:id?'], requestHandler((req, res) => handleShipperReportRequest(req, res, true)));
+router.get(['/reports/shipper/:id?', '/reports/shipper-report/:id?'], requestHandler((req, res) => handleShipperReportRequest(req, res, false)));
 
 module.exports = router;

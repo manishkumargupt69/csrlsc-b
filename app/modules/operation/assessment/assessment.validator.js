@@ -140,6 +140,28 @@ const validateAuditParameters = (payload = []) => {
             item.rating = num;
         }
 
+        if (item.selfRating !== undefined && item.selfRating !== null) {
+            const num = Number(item.selfRating);
+            if (Number.isNaN(num)) {
+                throw AppError.badRequest(`selfRating at index ${i} must be a valid number or null`);
+            }
+            item.selfRating = num;
+        }
+
+        if (item.selfRemarks !== undefined && item.selfRemarks !== null) {
+            if (typeof item.selfRemarks !== 'string') {
+                throw AppError.badRequest(`selfRemarks at index ${i} must be a string or null`);
+            }
+            item.selfRemarks = item.selfRemarks.trim();
+        }
+
+        if (item.actionPlan !== undefined && item.actionPlan !== null) {
+            if (typeof item.actionPlan !== 'string') {
+                throw AppError.badRequest(`actionPlan at index ${i} must be a string or null`);
+            }
+            item.actionPlan = item.actionPlan.trim();
+        }
+
         if (item.answer !== undefined && item.answer !== null) {
             if (typeof item.answer !== 'string') {
                 throw AppError.badRequest(`answer at index ${i} must be a string or null`);
@@ -163,10 +185,55 @@ const validateAuditParameters = (payload = []) => {
     }
 };
 
+const validateUpdateActionPlan = (payload) => {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw AppError.badRequest('Request body must be a JSON object');
+    }
+
+    const assessmentId = extractId(payload.assessmentId);
+    if (!assessmentId) {
+        throw AppError.badRequest('assessmentId is required');
+    }
+
+    if (!Array.isArray(payload.parameters) || payload.parameters.length === 0) {
+        throw AppError.badRequest('parameters array is required and must not be empty');
+    }
+
+    const normalizedParameters = payload.parameters.map((item, i) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+            throw AppError.badRequest(`Parameter item at index ${i} must be an object`);
+        }
+
+        const id = extractId(item.id);
+        if (!id) {
+            throw AppError.badRequest(`Parameter id at index ${i} is required`);
+        }
+
+        if (item.actionPlan === undefined) {
+            throw AppError.badRequest(`actionPlan at index ${i} is required`);
+        }
+
+        if (item.actionPlan !== null && typeof item.actionPlan !== 'string') {
+            throw AppError.badRequest(`actionPlan at index ${i} must be a string or null`);
+        }
+
+        return {
+            id,
+            actionPlan: item.actionPlan === null ? null : item.actionPlan.trim(),
+        };
+    });
+
+    return {
+        assessmentId,
+        parameters: normalizedParameters,
+    };
+};
+
 module.exports = {
     parseAssessmentPayload,
     validateCreateAssessment,
     validateAssignAuditor,
     validateAuditParameters,
+    validateUpdateActionPlan,
     extractId,
 };

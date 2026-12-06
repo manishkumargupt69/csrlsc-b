@@ -50,6 +50,42 @@ function normalizeDocValue(cleanDoc) {
     return cleanedList.length > 1 ? JSON.stringify(cleanedList) : (cleanedList[0] || null);
 }
 
+function cleanId(val) {
+    if (!val) return null;
+    if (typeof val === 'string' && val.trim()) return val.trim();
+    if (typeof val === 'object' && val.id && typeof val.id === 'string' && val.id.trim()) {
+        return val.id.trim();
+    }
+    return null;
+}
+
+function parseResponseOptions(val) {
+    if (!val) return [];
+    if (Array.isArray(val)) {
+        return val.map((opt) => {
+            if (opt === null || opt === undefined) return '';
+            if (typeof opt === 'object') {
+                return String(opt.label || opt.value || opt.text || opt.name || JSON.stringify(opt));
+            }
+            return String(opt);
+        }).filter(Boolean);
+    }
+    if (typeof val === 'string') {
+        const trimmed = val.trim();
+        if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+            try {
+                const parsed = JSON.parse(trimmed);
+                if (Array.isArray(parsed)) return parseResponseOptions(parsed);
+            } catch (_) {}
+        }
+        if (trimmed.includes(',')) {
+            return trimmed.split(',').map((s) => s.trim()).filter(Boolean);
+        }
+        return trimmed ? [trimmed] : [];
+    }
+    return [];
+}
+
 /**
  * Generates an Assessment Request Number, e.g. ASM20261000001
  */
@@ -199,7 +235,6 @@ assessmentService.createAssessment = async (payload, user = {}) => {
             createdByRole,
         };
 
-        const cleanId = (val) => (val && typeof val === 'string' && val.trim() ? val.trim() : null);
         let rawParameters = Array.isArray(payload.parameter) ? payload.parameter : [];
 
         // If parameter array was not provided or empty, auto-populate matching parameters from MST_ADM_MainParameter
@@ -221,7 +256,7 @@ assessmentService.createAssessment = async (payload, user = {}) => {
         }
 
         const parameterRows = rawParameters.map((item) => ({
-            parameterId: cleanId(item.id),
+            parameterId: cleanId(item.parameterId) || cleanId(item.id),
             parameterCode: item.parameterCode || null,
             mainParameterId: cleanId(item.mainParameterId),
             subParameter: item.subParameter || null,
@@ -237,7 +272,7 @@ assessmentService.createAssessment = async (payload, user = {}) => {
             apiSourceId: cleanId(item.apiSourceId),
             apiUrl: item.apiUrl || null,
             responseTypeId: cleanId(item.responseTypeId),
-            responseOptions: Array.isArray(item.responseOptions) ? item.responseOptions : [],
+            responseOptions: parseResponseOptions(item.responseOptions),
             serviceId: cleanId(item.serviceId) || cleanId(payload.serviceId),
             subServiceId: cleanId(item.subServiceId) || cleanId(payload.subServiceId),
             auditTaskApplicable: Boolean(item.auditTaskApplicable),
@@ -376,6 +411,9 @@ assessmentService.auditParameters = async (assessmentId, payload, user = {}) => 
 
             const updateData = {
                 ...(item.rating !== undefined ? { rating: item.rating === null ? null : Number(item.rating) } : {}),
+                ...(item.selfRating !== undefined ? { selfRating: item.selfRating === null ? null : Number(item.selfRating) } : {}),
+                ...(item.selfRemarks !== undefined ? { selfRemarks: item.selfRemarks } : {}),
+                ...(item.actionPlan !== undefined ? { actionPlan: item.actionPlan } : {}),
                 ...(item.answer !== undefined ? { answer: item.answer } : {}),
                 ...(item.document !== undefined ? { document: cleanDoc } : {}),
                 ...(remarksVal !== undefined ? { remarks: remarksVal } : {}),
@@ -414,6 +452,62 @@ assessmentService.auditParameters = async (assessmentId, payload, user = {}) => 
 };
 
 /**
+ * Updates only actionPlan on specified parameters of an assessment without changing any other fields
+ */
+assessmentService.updateParameterActionPlans = async (assessmentId, parameters, user = {}) => {
+    if (!assessmentId) throw AppError.badRequest('assessmentId is required');
+    if (!Array.isArray(parameters) || parameters.length === 0) {
+        throw AppError.badRequest('parameters array is required and must not be empty');
+    }
+
+    return await prisma.$transaction(async (tx) => {
+        const header = await assessmentRepository.findHeaderById(tx, assessmentId);
+        if (!header) throw AppError.notFound(`Assessment with ID ${assessmentId} not found`);
+
+        const role = String(user.role || '').trim().toLowerCase();
+        const isLspAssessor = role === 'lsp assessor' || role.includes('assessor');
+        const isSuperAdmin = !isLspAssessor && (role === 'super admin' || role === 'superadmin' || user.isSuperAdmin === true);
+        const isClient1000Or1001 = !isLspAssessor && (user.clientId === 1000 || user.clientId === 1001);
+
+        if (!isSuperAdmin && !isClient1000Or1001 && !isLspAssessor) {
+            if (user.clientId && header.clientId && Number(header.clientId) !== Number(user.clientId)) {
+                throw AppError.forbidden('Unauthorized access to this assessment');
+            }
+        }
+
+        if (isLspAssessor && user.id) {
+            const isDirectAuditor = header.auditorId === user.id;
+            const isMappedAuditor = Array.isArray(header.auditors) && header.auditors.some(a => a.auditorId === user.id);
+            if (!isDirectAuditor && !isMappedAuditor) {
+                throw AppError.forbidden('Unauthorized: You are not assigned to this assessment');
+            }
+        }
+
+        const existingParams = await assessmentRepository.findParametersByAssessmentId(tx, assessmentId);
+        const existingParamIds = new Set(existingParams.map(p => p.id));
+
+        for (const item of parameters) {
+            if (!existingParamIds.has(item.id)) {
+                throw AppError.badRequest(`Parameter ${item.id} does not belong to Assessment ${assessmentId}`);
+            }
+
+            await assessmentRepository.updateParameterActionPlan(
+                tx,
+                item.id,
+                item.actionPlan,
+                user.name || 'System'
+            );
+        }
+
+        const updatedAssessment = await assessmentRepository.findById(tx, assessmentId, user.baseUrl || '');
+        return {
+            message: 'Action plan updated successfully',
+            data: updatedAssessment,
+        };
+    });
+};
+
+/**
  * Fetch full assessment details by ID
  */
 assessmentService.getAssessmentById = async (id, baseUrl = '', user = null) => {
@@ -422,18 +516,25 @@ assessmentService.getAssessmentById = async (id, baseUrl = '', user = null) => {
     if (!assessment) throw AppError.notFound(`Assessment with ID ${id} not found`);
 
     if (user) {
-        const role = String(user.role || '').trim().toLowerCase();
-        const isSuperAdmin = role === 'super admin' || role === 'superadmin' || user.isSuperAdmin === true;
+        const role = String(user.role || user.defaultRoleName || '').trim().toLowerCase();
+        const isLspAssessor = role === 'lsp assessor' || role.includes('assessor');
+        const isSuperAdmin = !isLspAssessor && (role === 'super admin' || role === 'superadmin' || user.isSuperAdmin === true);
         const isClient1000Or1001 = user.clientId === 1000 || user.clientId === 1001;
-        const isAdmin = isSuperAdmin || isClient1000Or1001 || role.includes('admin') || user.isAdmin === true;
+        const isAdmin = !isLspAssessor && (isSuperAdmin || isClient1000Or1001 || role.includes('admin') || user.isAdmin === true);
 
-        if (!isSuperAdmin && !isClient1000Or1001) {
+        if (!isSuperAdmin && !isClient1000Or1001 && !isLspAssessor) {
             if (user.clientId && assessment.clientId && Number(assessment.clientId) !== Number(user.clientId)) {
                 throw AppError.notFound(`Assessment with ID ${id} not found`);
             }
         }
 
-        if (!isAdmin && user.id) {
+        if (isLspAssessor && user.id) {
+            const isMappedAuditor = Array.isArray(assessment.auditors) && assessment.auditors.some(a => a.id === user.id || a.auditorId === user.id);
+            const isMappedAuditorId = Array.isArray(assessment.auditorIds) && assessment.auditorIds.includes(user.id);
+            if (!isMappedAuditor && !isMappedAuditorId) {
+                throw AppError.notFound(`Assessment with ID ${id} not found`);
+            }
+        } else if (!isAdmin && user.id) {
             const isCreator = assessment.createdById === user.id;
             const isDirectAuditor = assessment.auditorId === user.id;
             const isMappedAuditor = Array.isArray(assessment.auditorIds) && assessment.auditorIds.includes(user.id);
@@ -449,16 +550,31 @@ assessmentService.getAssessmentById = async (id, baseUrl = '', user = null) => {
 };
 
 /**
+ * Fetch unique clients whose assessments are assigned to the logged-in auditor
+ */
+assessmentService.getAssignedClients = async (user = {}) => {
+    if (!user?.id) {
+        throw AppError.unauthorized('User authentication is required');
+    }
+
+    return await assessmentRepository.findAssignedClientsByAuditor(prisma, user.id);
+};
+
+/**
  * Search assessments
  */
 assessmentService.searchAssessments = async (body = {}, user = {}) => {
     const where = {};
-    const role = String(user.role || '').trim().toLowerCase();
-    const isSuperAdmin = role === 'super admin' || role === 'superadmin' || user.isSuperAdmin === true;
+    const role = String(user.role || user.defaultRoleName || '').trim().toLowerCase();
+    const isLspAssessor = role === 'lsp assessor' || role.includes('assessor');
+    const isSuperAdmin = !isLspAssessor && (role === 'super admin' || role === 'superadmin' || user.isSuperAdmin === true);
     const isClient1000Or1001 = user.clientId === 1000 || user.clientId === 1001;
-    const isAdmin = isSuperAdmin || isClient1000Or1001 || role.includes('admin') || user.isAdmin === true;
+    const isAdmin = !isLspAssessor && (isSuperAdmin || isClient1000Or1001 || role.includes('admin') || user.isAdmin === true);
 
-    if (!isSuperAdmin && !isClient1000Or1001) {
+    if (isLspAssessor) {
+        if (body.clientId) where.clientId = Number(body.clientId);
+        if (body.companyId) where.companyId = body.companyId;
+    } else if (!isSuperAdmin && !isClient1000Or1001) {
         where.clientId = user.clientId || 1000;
         if (user.companyId) where.companyId = user.companyId;
     } else {
@@ -466,7 +582,9 @@ assessmentService.searchAssessments = async (body = {}, user = {}) => {
         if (body.companyId) where.companyId = body.companyId;
     }
 
-    if (!isAdmin && user.id) {
+    if (isLspAssessor && user.id) {
+        where.auditors = { some: { auditorId: user.id } };
+    } else if (!isAdmin && user.id) {
         where.OR = [
             { createdById: user.id },
             { auditorId: user.id },
@@ -651,6 +769,138 @@ assessmentService.updateAssessment = async (id, payload, user = {}) => {
         };
 
         await assessmentRepository.updateHeader(tx, id, updateData);
+
+        // Update / create parameters if provided
+        let incomingParameters = null;
+        if (Array.isArray(payload.parameter)) {
+            incomingParameters = payload.parameter;
+        } else if (Array.isArray(payload.parameters)) {
+            incomingParameters = payload.parameters;
+        } else if (payload.parameter && typeof payload.parameter === 'object') {
+            incomingParameters = [payload.parameter];
+        } else if (payload.parameters && typeof payload.parameters === 'object') {
+            incomingParameters = [payload.parameters];
+        }
+
+        if (incomingParameters !== null) {
+            const parameterModel = assessmentRepository.getParameterModel(tx);
+            const existingParams = await parameterModel.findMany({
+                where: { assessmentId: id, deleted: false },
+            });
+
+            const usedParamIds = new Set();
+
+            for (const item of incomingParameters) {
+                if (!item || typeof item !== 'object') continue;
+
+                const itemId = cleanId(item.id);
+                const itemParamId = cleanId(item.parameterId);
+                const itemCode = item.parameterCode ? String(item.parameterCode).trim().toLowerCase() : null;
+
+                let matchedParam = null;
+                if (itemId) {
+                    matchedParam = existingParams.find(ep => !usedParamIds.has(ep.id) && ep.id === itemId);
+                    if (!matchedParam) {
+                        matchedParam = existingParams.find(ep => !usedParamIds.has(ep.id) && ep.parameterId === itemId);
+                    }
+                }
+                if (!matchedParam && itemParamId) {
+                    matchedParam = existingParams.find(ep => !usedParamIds.has(ep.id) && (ep.parameterId === itemParamId || ep.id === itemParamId));
+                }
+                if (!matchedParam && itemCode) {
+                    matchedParam = existingParams.find(ep => !usedParamIds.has(ep.id) && ep.parameterCode && ep.parameterCode.trim().toLowerCase() === itemCode);
+                }
+
+                if (matchedParam) {
+                    usedParamIds.add(matchedParam.id);
+                }
+
+                const paramData = {
+                    parameterCode: item.parameterCode !== undefined ? (item.parameterCode ? String(item.parameterCode).trim() : null) : (matchedParam?.parameterCode || null),
+                    mainParameterId: cleanId(item.mainParameterId || item.mainParameter) !== undefined ? cleanId(item.mainParameterId || item.mainParameter) : (matchedParam?.mainParameterId || null),
+                    subParameter: item.subParameter !== undefined ? (item.subParameter ? String(item.subParameter).trim() : null) : (matchedParam?.subParameter || null),
+                    weightage: item.weightage !== undefined && item.weightage !== null && item.weightage !== '' ? Number(item.weightage) : (matchedParam?.weightage ?? 0),
+                    parameterTypeId: cleanId(item.parameterTypeId || item.parameterType) !== undefined ? cleanId(item.parameterTypeId || item.parameterType) : (matchedParam?.parameterTypeId || null),
+                    parameterAssessment: item.parameterAssessment !== undefined ? (item.parameterAssessment ? String(item.parameterAssessment) : null) : (matchedParam?.parameterAssessment || null),
+                    lastDateAmendment: item.lastDateAmendment !== undefined ? (item.lastDateAmendment && !isNaN(new Date(item.lastDateAmendment).getTime()) ? new Date(item.lastDateAmendment) : null) : (matchedParam?.lastDateAmendment || null),
+                    hintForParameter: item.hintForParameter !== undefined ? (item.hintForParameter ? String(item.hintForParameter) : null) : (matchedParam?.hintForParameter || null),
+                    domainId: cleanId(item.domainId || item.domain) !== undefined ? cleanId(item.domainId || item.domain) : (matchedParam?.domainId || cleanId(payload.domains) || null),
+                    countryId: cleanId(item.countryId || item.country) !== undefined ? cleanId(item.countryId || item.country) : (matchedParam?.countryId || null),
+                    stateId: cleanId(item.stateId || item.state) !== undefined ? cleanId(item.stateId || item.state) : (matchedParam?.stateId || null),
+                    mandatory: item.mandatory !== undefined ? Boolean(item.mandatory) : (matchedParam?.mandatory ?? false),
+                    apiSourceId: cleanId(item.apiSourceId || item.apiSource) !== undefined ? cleanId(item.apiSourceId || item.apiSource) : (matchedParam?.apiSourceId || null),
+                    apiUrl: item.apiUrl !== undefined ? (item.apiUrl ? String(item.apiUrl).trim() : null) : (matchedParam?.apiUrl || null),
+                    responseTypeId: cleanId(item.responseTypeId || item.responseType) !== undefined ? cleanId(item.responseTypeId || item.responseType) : (matchedParam?.responseTypeId || null),
+                    responseOptions: item.responseOptions !== undefined ? parseResponseOptions(item.responseOptions) : (matchedParam?.responseOptions || []),
+                    serviceId: cleanId(item.serviceId || item.service) !== undefined ? cleanId(item.serviceId || item.service) : (matchedParam?.serviceId || cleanId(payload.serviceId) || null),
+                    subServiceId: cleanId(item.subServiceId || item.subService) !== undefined ? cleanId(item.subServiceId || item.subService) : (matchedParam?.subServiceId || cleanId(payload.subServiceId) || null),
+                    auditTaskApplicable: item.auditTaskApplicable !== undefined ? Boolean(item.auditTaskApplicable) : (matchedParam?.auditTaskApplicable ?? false),
+                    dataAnalysisApplicable: item.dataAnalysisApplicable !== undefined ? Boolean(item.dataAnalysisApplicable) : (matchedParam?.dataAnalysisApplicable ?? false),
+                    complianceAmendments: item.complianceAmendments !== undefined ? Boolean(item.complianceAmendments) : (matchedParam?.complianceAmendments ?? false),
+                    sourceId: cleanId(item.sourceId || item.source) !== undefined ? cleanId(item.sourceId || item.source) : (matchedParam?.sourceId || null),
+                    overallGroupingValueId: cleanId(item.overallGroupingValueId || item.overallGroupingValue) !== undefined ? cleanId(item.overallGroupingValueId || item.overallGroupingValue) : (matchedParam?.overallGroupingValueId || null),
+                    transport: item.transport !== undefined ? Boolean(item.transport) : (matchedParam?.transport ?? false),
+                    warehouse: item.warehouse !== undefined ? Boolean(item.warehouse) : (matchedParam?.warehouse ?? false),
+                    accessDataFromApi: item.accessDataFromApi !== undefined ? Boolean(item.accessDataFromApi) : (matchedParam?.accessDataFromApi ?? false),
+                    questions: item.questions !== undefined ? (item.questions ? String(item.questions) : null) : (matchedParam?.questions || null),
+                    standardMandatory: item.standardMandatory !== undefined ? Boolean(item.standardMandatory) : (matchedParam?.standardMandatory ?? false),
+                    specialCommodityValueId: cleanId(item.specialCommodityValueId || item.specialCommodityValue) !== undefined ? cleanId(item.specialCommodityValueId || item.specialCommodityValue) : (matchedParam?.specialCommodityValueId || null),
+                    productCategoryId: cleanId(item.productCategoryId || item.productCategory) !== undefined ? cleanId(item.productCategoryId || item.productCategory) : (matchedParam?.productCategoryId || null),
+                    ...(item.clientId !== undefined && item.clientId !== null ? { clientId: Number(item.clientId) } : {}),
+                    ...(item.companyId !== undefined ? { companyId: cleanId(item.companyId) } : {}),
+                    ...(item.status !== undefined ? { status: String(item.status) } : {}),
+                    ...(item.rating !== undefined ? { rating: item.rating !== null && item.rating !== '' ? Number(item.rating) : null } : {}),
+                    ...(item.remarks !== undefined ? { remarks: item.remarks ? String(item.remarks) : null } : {}),
+                    ...(item.answer !== undefined ? { answer: item.answer ? String(item.answer) : null } : {}),
+                    ...(item.document !== undefined || item.documents !== undefined ? { document: normalizeDocValue(item.documents !== undefined ? item.documents : item.document) } : {}),
+                    updateBy: user.name || 'System',
+                    updateAt: new Date(),
+                };
+
+                if (matchedParam) {
+                    const resolvedParamId = cleanId(item.parameterId) || (itemId && itemId !== matchedParam.id ? itemId : matchedParam.parameterId);
+                    await parameterModel.update({
+                        where: { id: matchedParam.id },
+                        data: {
+                            ...paramData,
+                            parameterId: resolvedParamId || null,
+                        },
+                    });
+                } else {
+                    const resolvedParamId = cleanId(item.parameterId) || itemId || null;
+                    await parameterModel.create({
+                        data: {
+                            ...paramData,
+                            assessmentId: id,
+                            parameterId: resolvedParamId,
+                            companyId: header.companyId || null,
+                            clientId: header.clientId || Number(user.clientId) || 1000,
+                            status: item.status || 'Pending',
+                            createdBy: user.name || 'System',
+                            createdById: user.id || null,
+                            createdByRole: user.role || null,
+                        },
+                    });
+                }
+            }
+
+            // Soft-delete parameters that were removed from the incoming array
+            const removedParamIds = existingParams
+                .filter((ep) => !usedParamIds.has(ep.id))
+                .map((ep) => ep.id);
+
+            if (removedParamIds.length > 0) {
+                await parameterModel.updateMany({
+                    where: { id: { in: removedParamIds } },
+                    data: {
+                        deleted: true,
+                        deletedAt: new Date(),
+                        deletedBy: user.name || 'System',
+                    },
+                });
+            }
+        }
+
         return await assessmentRepository.findById(tx, id, user.baseUrl || '');
     });
 };

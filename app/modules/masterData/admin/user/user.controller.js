@@ -673,40 +673,67 @@ const {
 
 router.all('*',authService.validate);
 
-const isPrivilegedUser = (user) => user?.role === 'Super Admin' || user?.isAdmin || user?.isSuperAdmin;
+const isPrivilegedUser = (user) => {
+    const role = String(user?.role || '').trim().toLowerCase();
+    return role === 'super admin' || role === 'superadmin' || user?.isAdmin || user?.isSuperAdmin || user?.clientId === 1000 || user?.clientId === 1001;
+};
 
 const canAccessTargetUser = (actor, targetUser) => {
     if (!actor || !targetUser) return false;
     if (actor.id === targetUser.id) return true;
-    if (actor.role === 'Super Admin' || actor.isSuperAdmin) return true;
+    const role = String(actor.role || '').trim().toLowerCase();
+    if (role === 'super admin' || role === 'superadmin' || actor.isSuperAdmin) return true;
+    if (actor.clientId === 1000 || actor.clientId === 1001) return true;
     if (actor.isAdmin && actor.clientId === targetUser.clientId) return true;
     return false;
 };
 
-router.post('/search-user',  requestHandler(async (req) => {
-    if(req.user.role !== 'Super Admin') {
-        req.body.clientId = req.user.clientId;
+router.post('/search-user', requestHandler(async (req) => {
+    const role = String(req.user?.role || '').trim().toLowerCase();
+    const isSuperAdmin = role === 'super admin' || role === 'superadmin' || req.user?.isSuperAdmin === true;
+    const isClient1000Or1001 = req.user?.clientId === 1000 || req.user?.clientId === 1001;
+    const isAdminUser = isSuperAdmin || isClient1000Or1001;
+
+    if (!isAdminUser) {
+        req.body.clientId = req.user?.clientId;
         req.body.companyId = req.headers['company'];
+        if (req.body.filters) {
+            req.body.filters.clientId = req.user?.clientId;
+        }
+    } else {
+        if (req.body.filters?.clientId !== undefined) {
+            req.body.clientId = req.body.filters.clientId;
+        } else if (req.body.clientId !== undefined) {
+            req.body.clientId = req.body.clientId;
+        } else {
+            delete req.body.clientId;
+        }
+
+        if (req.body.filters?.companyId !== undefined) {
+            req.body.companyId = req.body.filters.companyId;
+        } else if (req.body.companyId !== undefined) {
+            req.body.companyId = req.body.companyId;
+        } else {
+            delete req.body.companyId;
+        }
     }
-    // else {
-    //     // Super Admin can only see other Super Admin users, not client users
-    //     if (!req.body.filters) req.body.filters = {};
-    //     req.body.filters.isSuperAdmin = true;
-    // }
 
     return await fetchAllData(req);
 }));
 
 router.post('/details-user/:id', requestHandler(async (req) => {
-    if(req.user.role !== 'Super Admin') {
-        req.body.clientId = req.user.clientId;
+    const role = String(req.user?.role || '').trim().toLowerCase();
+    const isSuperAdmin = role === 'super admin' || role === 'superadmin' || req.user?.isSuperAdmin === true;
+    const isClient1000Or1001 = req.user?.clientId === 1000 || req.user?.clientId === 1001;
+    const isAdminUser = isSuperAdmin || isClient1000Or1001;
+
+    if (!isAdminUser) {
+        req.body.clientId = req.user?.clientId;
         req.body.companyId = req.headers['company'];
+    } else {
+        delete req.body.clientId;
+        delete req.body.companyId;
     }
-    // else {
-    //     // Super Admin can only view Super Admin users, not client users
-    //     if (!req.body.filters) req.body.filters = {};
-    //     req.body.filters.isSuperAdmin = true;
-    // }
 
     return await fetchById(req, req.params.id);
 }));
@@ -768,7 +795,10 @@ const updateUserActiveStatus = async (req) => {
         throw AppError.notFound('User not found');
     }
 
-    if (user.role !== 'Super Admin' && user.clientId !== targetUser.clientId) {
+    const role = String(user?.role || '').trim().toLowerCase();
+    const isSuperAdmin = role === 'super admin' || role === 'superadmin' || user?.isSuperAdmin === true;
+    const isClient1000Or1001 = user?.clientId === 1000 || user?.clientId === 1001;
+    if (!isSuperAdmin && !isClient1000Or1001 && user.clientId !== targetUser.clientId) {
         throw AppError.forbidden('You are not authorized to change this user active status');
     }
 

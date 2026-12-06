@@ -707,6 +707,61 @@ bulkUploadService.sampleExcelDownload = async (subComponentName, componentName, 
     return { status: 'success', message: 'Sample Excel generated successfully', fileUrl: buildPublicUrl(filePath) };
 };
 
+async function resolveEffectiveCompanyId(clientId, requestedCompanyId) {
+    const numericClientId = Number(clientId);
+    if (!Number.isInteger(numericClientId)) {
+        return requestedCompanyId || null;
+    }
+
+    if (requestedCompanyId) {
+        const matchedCompany = await prisma.MST_ADM_Company.findFirst({
+            where: { id: requestedCompanyId, clientId: numericClientId, active: true },
+            select: { id: true }
+        });
+        if (matchedCompany) {
+            return matchedCompany.id;
+        }
+    }
+
+    const clientCompany = await prisma.MST_ADM_Company.findFirst({
+        where: { clientId: numericClientId, active: true },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true }
+    });
+
+    if (clientCompany) {
+        return clientCompany.id;
+    }
+
+    return numericClientId === 1000 ? (requestedCompanyId || null) : null;
+}
+
+bulkUploadService.isCrossClientUser = (user) => isSuperAdmin(user);
+
+bulkUploadService.resolveUploadScope = async ({ targetClientId, requestedCompanyId, user }) => {
+    const resolvedClientId = Number(targetClientId !== undefined && targetClientId !== null && targetClientId !== '' ? targetClientId : user?.clientId);
+    if (!Number.isInteger(resolvedClientId) || resolvedClientId <= 0) {
+        throw AppError.badRequest('clientId must be a valid positive integer');
+    }
+
+    if (!isSuperAdmin(user) && resolvedClientId !== Number(user?.clientId)) {
+        throw AppError.forbidden('Unauthorized: You can only bulk upload for your own client');
+    }
+
+    if (resolvedClientId !== 1000) {
+        const clientExists = await prisma.MST_GBL_Client.findUnique({
+            where: { clientId: resolvedClientId },
+            select: { clientId: true }
+        });
+        if (!clientExists) {
+            throw AppError.notFound(`Client with clientId ${resolvedClientId} not found`);
+        }
+    }
+
+    const companyId = await resolveEffectiveCompanyId(resolvedClientId, requestedCompanyId);
+    return { clientId: resolvedClientId, companyId };
+};
+
 bulkUploadService.verifyExcel = async ({ filePath, body }) => {
     const { componentName, clientId, createdById } = body;
     const fileName = path.basename(filePath);
@@ -1078,11 +1133,13 @@ bulkUploadService.validateRows = async (tempId, companyId, options = {}) => {
         throw AppError.badRequest('Excel must be verified before validation. Please call verify first.');
     }
 
+    const effectiveCompanyId = await resolveEffectiveCompanyId(bulkUpload.clientId, companyId);
+
     if (tempRecord.rawData && tempRecord.rawData.isMultiSheet) {
         const branchId = (typeof options === 'object' ? (options?.branchId || options?.headers?.branch) : options) || bulkUpload.branchId;
         const context = {
             clientId: bulkUpload.clientId,
-            companyId,
+            companyId: effectiveCompanyId,
             createdById: bulkUpload.createdById,
             branchId
         };
@@ -1108,7 +1165,7 @@ bulkUploadService.validateRows = async (tempId, companyId, options = {}) => {
 
     const context = {
         clientId: bulkUpload.clientId,
-        companyId,
+        companyId: effectiveCompanyId,
         createdById: bulkUpload.createdById,
         branchId: branchId || bulkUpload.branchId
     };
@@ -1196,7 +1253,12 @@ bulkUploadService.validateRows = async (tempId, companyId, options = {}) => {
 };
 
 function isSuperAdmin(user) {
-    return user?.role === 'Super Admin' || user?.isSuperAdmin === true;
+    const role = String(user?.role || '').trim().toLowerCase();
+    return role === 'super admin' ||
+        role === 'superadmin' ||
+        user?.isSuperAdmin === true ||
+        Number(user?.clientId) === 1000 ||
+        Number(user?.clientId) === 1001;
 }
 
 async function findConfigEntryByMenuIds(moduleId, subModuleId, componentId, subComponentId = null) {
@@ -2503,10 +2565,11 @@ bulkUploadService.triggerBulkUploadProcessing = async (tempId, companyId, option
 
 bulkUploadService.processValidRowsInBatchesWithMapping = async (tempId, batchSize = 10, companyId, replace = false) => {
     const { tempRecord, cfg, processKey } = await getTempRecordWithConfig(tempId);
+    const effectiveCompanyId = await resolveEffectiveCompanyId(tempRecord.bulkUpload?.clientId, companyId);
 
     if (tempRecord.rawData && tempRecord.rawData.isMultiSheet) {
         if (typeof cfg.processMultiSheet === 'function') {
-            return await cfg.processMultiSheet(tempRecord, companyId, {
+            return await cfg.processMultiSheet(tempRecord, effectiveCompanyId, {
                 prisma,
                 getStatusId,
                 updateBulkUploadStatusByTempId,
@@ -2535,7 +2598,7 @@ bulkUploadService.processValidRowsInBatchesWithMapping = async (tempId, batchSiz
         }
 
         const replaceWhere = typeof cfg.replaceWhere === 'function'
-            ? cfg.replaceWhere({ clientId: tempRecord.bulkUpload?.clientId, companyId })
+            ? cfg.replaceWhere({ clientId: tempRecord.bulkUpload?.clientId, companyId: effectiveCompanyId })
             : cfg.replaceWhere;
 
         if (!replaceWhere) {
@@ -2553,7 +2616,7 @@ bulkUploadService.processValidRowsInBatchesWithMapping = async (tempId, batchSiz
     // Build lookup cache once for all valid rows — avoid per-batch DB calls
     const processingContext = {
         clientId: tempRecord.bulkUpload?.clientId,
-        companyId,
+        companyId: effectiveCompanyId,
         createdById: tempRecord.bulkUpload?.createdById
     };
     const rowsNeedingLookup = validRows.filter((row) => !row.proceedData);
@@ -2571,7 +2634,7 @@ bulkUploadService.processValidRowsInBatchesWithMapping = async (tempId, batchSiz
             tempRecord,
             cfg,
             processKey,
-            companyId,
+            companyId: effectiveCompanyId,
             lookupCache: sharedLookupCache
         });
         processed += batchResult.processed;
@@ -2696,6 +2759,7 @@ bulkUploadService.updateAndProcessRows = async (tempId, rowsInput, companyId) =>
     }
 
     const { tempRecord, cfg, processKey } = await getTempRecordWithConfig(tempId);
+    companyId = await resolveEffectiveCompanyId(tempRecord.bulkUpload?.clientId, companyId);
 
     if (tempRecord.rawData && tempRecord.rawData.isMultiSheet) {
         const rawData = { ...tempRecord.rawData };

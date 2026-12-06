@@ -103,6 +103,9 @@ model ASM_Assessment_Parameter {
   status                  String                 @default("Pending")
   rating                  Float?
   remarks                 String?
+  selfRating              Float?
+  selfRemarks             String?
+  actionPlan              String?
   answer                  String?
   document                String?
   companyId               String?
@@ -144,5 +147,15 @@ model ASM_Assessment_Auditor {
   @@unique([assessmentId, auditorId])
   @@index([assessmentId])
   @@index([auditorId])
+  @@schema("public")
+}
+
+model ASM_Shipper_Report_Config {
+  userId                 String   @id
+  clientId               Int?
+  weightageConfiguration Json
+  assessmentIds          String[] @default([])
+  updatedAt              DateTime @default(now()) @updatedAt
+
   @@schema("public")
 }

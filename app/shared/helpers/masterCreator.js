@@ -1029,13 +1029,14 @@ const fetchById = ({ table }) => {
             let { select, include, roleId, branchId, locationId, bookingBranchId, includeDeleted } = body;
             const isClientTableAccess = (table === 'MST_GBL_Client' || table === 'Client') && (req.user?.clientId === 1000 || req.user?.clientId === 1001);
             const isAssessmentAccess = table === 'ASM_Assessment_Header' && (req.user?.clientId === 1000 || req.user?.clientId === 1001);
+            const isUserAccess = (table === 'MST_ADM_User' || table === 'User') && (req.user?.clientId === 1000 || req.user?.clientId === 1001);
             const isSuperUser = req.user?.role === "Super Admin" || req.user?.role === "SUPERADMIN" || req.user?.isSuperAdmin === true;
             const companyId = body.companyId !== undefined && body.companyId !== null 
                 ? body.companyId 
-                : (isSuperUser || isClientTableAccess || isAssessmentAccess ? undefined : (req.headers?.company || req.headers?.companyid || req.user?.companyId));
+                : (isSuperUser || isClientTableAccess || isAssessmentAccess || isUserAccess ? undefined : (req.headers?.company || req.headers?.companyid || req.user?.companyId));
             const clientId = body.clientId !== undefined && body.clientId !== null 
                 ? body.clientId 
-                : (isSuperUser || isClientTableAccess || isAssessmentAccess ? undefined : req.user?.clientId);
+                : (isSuperUser || isClientTableAccess || isAssessmentAccess || isUserAccess ? undefined : req.user?.clientId);
 
             const where = { id };
 
@@ -1241,13 +1242,14 @@ const fetchAllData = ({ table, fieldsToTranslate = ['name', 'continent', 'curren
             const { branchId, locationId, bookingBranchId, Excel, Csv, Pdf, roleId, includeDeleted } = body;
             const isClientTableAccess = (table === 'MST_GBL_Client' || table === 'Client') && (req.user?.clientId === 1000 || req.user?.clientId === 1001);
             const isAssessmentAccess = table === 'ASM_Assessment_Header' && (req.user?.clientId === 1000 || req.user?.clientId === 1001);
+            const isUserAccess = (table === 'MST_ADM_User' || table === 'User') && (req.user?.clientId === 1000 || req.user?.clientId === 1001);
             const isSuperUser = req.user?.role === "Super Admin" || req.user?.role === "SUPERADMIN" || req.user?.isSuperAdmin === true;
             const companyId = body.companyId !== undefined && body.companyId !== null 
                 ? body.companyId 
-                : (isSuperUser || isClientTableAccess || isAssessmentAccess ? undefined : (req.headers?.company || req.headers?.companyid || req.user?.companyId));
+                : (isSuperUser || isClientTableAccess || isAssessmentAccess || isUserAccess ? undefined : (req.headers?.company || req.headers?.companyid || req.user?.companyId));
             const clientId = body.clientId !== undefined && body.clientId !== null 
                 ? body.clientId 
-                : (isSuperUser || isClientTableAccess || isAssessmentAccess ? undefined : req.user?.clientId);
+                : (isSuperUser || isClientTableAccess || isAssessmentAccess || isUserAccess ? undefined : req.user?.clientId);
             const isNoPagination = req.body.pagination === false || req.body.all === true || req.body.limit === 0 || req.body.limit === -1 || req.body.limit === 'all';
             const isExport = Boolean(Excel || Csv || Pdf);
             const page = (isExport || isNoPagination) ? 1 : (req.body.page || 1);
@@ -1643,7 +1645,7 @@ const updateData = ({ table }) => {
                 const isClientAllowed = existing.clientId === req.user.clientId ||
                     (req.user.role === "Super Admin" || req.user.role === "SUPERADMIN" || req.user.isSuperAdmin === true) ||
                     ((req.user.clientId === 1000 || req.user.clientId === 1001) && (existing.clientId === 1000 || existing.clientId === 1001)) ||
-                    ((table === 'MST_GBL_Client' || table === 'Client' || table === 'ASM_Assessment_Header') && (req.user.clientId === 1000 || req.user.clientId === 1001));
+                    ((table === 'MST_GBL_Client' || table === 'Client' || table === 'ASM_Assessment_Header' || table === 'MST_ADM_User' || table === 'User') && (req.user.clientId === 1000 || req.user.clientId === 1001));
                 if (!isClientAllowed) throw AppError.forbidden(getLabel(lang, Label.UNAUTHORIZED_UPDATE));
             }
 
@@ -1893,7 +1895,7 @@ const softDeleteData = ({ table, operationName = 'SoftDeleteData' }) => {
                     recClientId === req.user.clientId ||
                     (req.user.role === "Super Admin" || req.user.role === "SUPERADMIN" || req.user.isSuperAdmin === true) ||
                     ((req.user.clientId === 1000 || req.user.clientId === 1001) && (recClientId === 1000 || recClientId === 1001)) ||
-                    ((table === 'MST_GBL_Client' || table === 'Client' || table === 'ASM_Assessment_Header') && (req.user.clientId === 1000 || req.user.clientId === 1001));
+                    ((table === 'MST_GBL_Client' || table === 'Client' || table === 'ASM_Assessment_Header' || table === 'MST_ADM_User' || table === 'User') && (req.user.clientId === 1000 || req.user.clientId === 1001));
                 const unauthorized = existingRecords.find(rec => !isClientAllowed(rec.clientId));
                 if (unauthorized) throw AppError.forbidden(getLabel(lang, Label.UNAUTHORIZED_DELETE));
             }
