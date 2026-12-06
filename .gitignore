@@ -1,5 +1,7 @@
 node_modules
 .env
+docker/.env
+docker/backups
 .idea
 logs
 uploads
@@ -7,3 +9,4 @@ files/reports
 dist
 build
 *.log
+.DS_Store
