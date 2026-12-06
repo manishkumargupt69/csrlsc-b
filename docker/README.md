@@ -1,11 +1,11 @@
-# CSRLSC Zero-Code Docker Deployment (2 GB RAM Server: Ubuntu 24.04)
+# CSRLSC Zero-Code Docker Deployment (Ubuntu 24.04 — 4 Cores / 8 GB RAM)
 
 Source code is **never cloned** onto the production server.
 GitHub Actions builds `csrlsc-backend` and `csrlsc-frontend` images and pushes them to GitHub Container Registry (`ghcr.io`), while the server only holds `docker-compose.yml`, `nginx.conf`, `.env`, and `backups/`.
 
-## 1. One-Time Server Preparation (Ubuntu 24.04, 2 GB RAM)
+## 1. One-Time Server Preparation (Ubuntu 24.04)
 
-### A) Add 2 GB Swap (important for 2 GB RAM server)
+### A) Add 2 GB Swap (optional safety cushion)
 ```bash
 sudo fallocate -l 2G /swapfile
 sudo chmod 600 /swapfile
