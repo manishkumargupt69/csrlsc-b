@@ -6,6 +6,26 @@ const assessmentRepository = require('./assessment.repository');
 
 const assessmentService = {};
 
+function extractDocList(cleanDoc) {
+    if (cleanDoc === undefined || cleanDoc === null) return [];
+    if (Array.isArray(cleanDoc)) return cleanDoc;
+    if (typeof cleanDoc === 'string') {
+        const trimmed = cleanDoc.trim();
+        if (!trimmed) return [];
+        if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+            try {
+                const parsed = JSON.parse(trimmed);
+                if (Array.isArray(parsed)) return parsed;
+            } catch (_) {
+                const inner = trimmed.slice(1, -1).trim();
+                return inner ? inner.split(',').map(s => s.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean) : [];
+            }
+        }
+        return [trimmed];
+    }
+    return [];
+}
+
 function normalizeDocValue(cleanDoc) {
     if (cleanDoc === undefined || cleanDoc === null) return null;
     const cleanSingleDoc = (val) => {
@@ -24,28 +44,7 @@ function normalizeDocValue(cleanDoc) {
         return parts.map(p => encodeURIComponent(p)).join('/');
     };
 
-    let docList = [];
-    if (Array.isArray(cleanDoc)) {
-        docList = cleanDoc;
-    } else if (typeof cleanDoc === 'string') {
-        const trimmed = cleanDoc.trim();
-        if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-            try {
-                const parsed = JSON.parse(trimmed);
-                if (Array.isArray(parsed)) docList = parsed;
-                else docList = [trimmed];
-            } catch (_) {
-                const inner = trimmed.slice(1, -1).trim();
-                if (inner) {
-                    docList = inner.split(',').map(s => s.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean);
-                } else {
-                    docList = [];
-                }
-            }
-        } else {
-            docList = [trimmed];
-        }
-    }
+    const docList = extractDocList(cleanDoc);
     const cleanedList = Array.from(new Set(docList.map(cleanSingleDoc).filter(Boolean)));
     return cleanedList.length > 1 ? JSON.stringify(cleanedList) : (cleanedList[0] || null);
 }
@@ -945,6 +944,325 @@ assessmentService.deleteAssessment = async (ids, user = {}) => {
             id: validIds[0],
         };
     });
+};
+
+function formatDashboardDateTime(dateInput) {
+    if (!dateInput) return null;
+    const d = new Date(dateInput);
+    if (Number.isNaN(d.getTime())) return null;
+    return d.toISOString().slice(0, 19).replace('T', ' ');
+}
+
+function roundMetric(value, decimals = 1) {
+    if (!Number.isFinite(value)) return 0;
+    const factor = Math.pow(10, decimals);
+    return Math.round(value * factor) / factor;
+}
+
+function normalizeDashboardStatus(status) {
+    const raw = String(status || '').trim();
+    const lower = raw.toLowerCase();
+    if (!lower || lower === 'pending') return 'Pending';
+    if (lower === 'in progress' || lower === 'in-progress' || lower === 'inprogress') return 'In Progress';
+    if (lower === 'completed') return 'Completed';
+    return raw;
+}
+
+function parseDashboardDateBound(value, isEndOfDay) {
+    if (!value) return null;
+    const str = String(value).trim();
+    const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(str);
+    const parsed = isDateOnly
+        ? new Date(`${str}T${isEndOfDay ? '23:59:59.999' : '00:00:00.000'}+05:30`)
+        : new Date(str);
+    if (Number.isNaN(parsed.getTime())) {
+        throw AppError.badRequest(`Invalid date filter: ${str}`);
+    }
+    return parsed;
+}
+
+function calculateAssessmentCompletionPercent(parameters, normalizedStatus) {
+    if (!Array.isArray(parameters) || parameters.length === 0) {
+        return normalizedStatus === 'Completed' ? 100 : 0;
+    }
+    let completedParams = 0;
+    for (const param of parameters) {
+        const pStatus = String(param.status || '').trim().toLowerCase();
+        const isRated = param.rating !== null && param.rating !== undefined;
+        if (isRated || pStatus === 'audited' || pStatus === 'completed') {
+            completedParams += 1;
+        }
+    }
+    return Math.round((completedParams / parameters.length) * 100);
+}
+
+async function resolveDashboardLspAssessor(user = {}, headerRole = '') {
+    const userRoleStr = String(user.role || user.defaultRoleName || '').trim().toLowerCase();
+    const headerRoleStr = String(headerRole || '').trim();
+    const headerLower = headerRoleStr.toLowerCase();
+
+    if (
+        userRoleStr === 'lsp assessor' ||
+        userRoleStr.includes('assessor') ||
+        headerLower === 'lsp assessor' ||
+        headerLower.includes('assessor')
+    ) {
+        return true;
+    }
+
+    if (/^[0-9a-fA-F-]{36}$/.test(headerRoleStr)) {
+        try {
+            const roleDoc = await assessmentRepository.findRoleById(prisma, headerRoleStr);
+            const resolved = String(roleDoc?.roleName || '').trim().toLowerCase();
+            return resolved === 'lsp assessor' || resolved.includes('assessor');
+        } catch (_) {
+            return false;
+        }
+    }
+
+    return false;
+}
+
+function buildDashboardWhere(body = {}, user = {}, isLspAssessor = false) {
+    const where = {};
+    const andClauses = [];
+    const role = String(user.role || user.defaultRoleName || '').trim().toLowerCase();
+    const isSuperAdmin = !isLspAssessor && (role === 'super admin' || role === 'superadmin' || user.isSuperAdmin === true);
+    const isClient1000Or1001 = user.clientId === 1000 || user.clientId === 1001;
+    const isAdmin = !isLspAssessor && (isSuperAdmin || isClient1000Or1001 || role.includes('admin') || user.isAdmin === true);
+
+    if (isLspAssessor || isSuperAdmin || isClient1000Or1001) {
+        if (body.clientId !== undefined && body.clientId !== null && body.clientId !== '') {
+            where.clientId = Number(body.clientId);
+        }
+        if (body.companyId) {
+            where.companyId = body.companyId;
+        }
+    } else {
+        where.clientId = user.clientId || 1000;
+        if (body.companyId || user.companyId) {
+            where.companyId = body.companyId || user.companyId;
+        }
+    }
+
+    if (isLspAssessor && user.id) {
+        andClauses.push({
+            auditors: { some: { auditorId: user.id, deleted: false } },
+        });
+    } else if (!isAdmin && user.id) {
+        andClauses.push({
+            OR: [
+                { createdById: user.id },
+                { auditorId: user.id },
+                { auditors: { some: { auditorId: user.id, deleted: false } } },
+            ],
+        });
+    }
+
+    if (body.serviceId) where.serviceId = body.serviceId;
+    if (body.domainId) where.domainId = body.domainId;
+    if (body.status) where.status = body.status;
+
+    if (body.auditorId) {
+        andClauses.push({
+            OR: [
+                { auditorId: body.auditorId },
+                { auditors: { some: { auditorId: body.auditorId, deleted: false } } },
+            ],
+        });
+    }
+
+    const fromBound = parseDashboardDateBound(body.fromDate, false);
+    const toBound = parseDashboardDateBound(body.toDate, true);
+    if (fromBound || toBound) {
+        where.createdAt = {};
+        if (fromBound) where.createdAt.gte = fromBound;
+        if (toBound) where.createdAt.lte = toBound;
+    }
+
+    if (andClauses.length > 0) {
+        where.AND = andClauses;
+    }
+
+    return { where };
+}
+
+function hasAssignedAuditor(assessment) {
+    return Boolean(assessment.auditorId) || (Array.isArray(assessment.auditors) && assessment.auditors.length > 0);
+}
+
+/**
+ * Computes assessment dashboard analytics across all authorized assessments
+ */
+assessmentService.getAssessmentDashboard = async (body = {}, user = {}, headerRole = '') => {
+    const isLspAssessor = await resolveDashboardLspAssessor(user, headerRole);
+    const { where } = buildDashboardWhere(body, user, isLspAssessor);
+    const assessments = await assessmentRepository.findDashboardAssessments(prisma, where);
+
+    const now = new Date();
+    const statusCounts = new Map([
+        ['Pending', 0],
+        ['In Progress', 0],
+        ['Completed', 0],
+    ]);
+    const pendingByServiceMap = new Map();
+    const shipperMap = new Map();
+    const lspMap = new Map();
+    const upcomingOrOverdue = [];
+
+    let overdueCount = 0;
+    let auditorAssigned = 0;
+    let auditorAssignmentPending = 0;
+    let totalRatingSum = 0;
+    let totalRatingCount = 0;
+
+    for (const assessment of assessments) {
+        const status = normalizeDashboardStatus(assessment.status);
+        statusCounts.set(status, (statusCounts.get(status) || 0) + 1);
+
+        const params = Array.isArray(assessment.parameters) ? assessment.parameters : [];
+        const completionPercent = calculateAssessmentCompletionPercent(params, status);
+
+        const targetDate = assessment.toBeCompletedBy ? new Date(assessment.toBeCompletedBy) : null;
+        const isValidTarget = targetDate && !Number.isNaN(targetDate.getTime());
+        const isOverdue = status !== 'Completed' && Boolean(isValidTarget && targetDate < now);
+        if (isOverdue) {
+            overdueCount += 1;
+        }
+
+        if (status !== 'Completed' && isValidTarget) {
+            upcomingOrOverdue.push({
+                id: assessment.id,
+                assessmentNo: assessment.assessmentNo,
+                assesmentOf: assessment.assesmentOf?.companyName || '',
+                service: assessment.service?.nameCode || assessment.service?.serviceCode || '',
+                status,
+                toBeCompletedBy: formatDashboardDateTime(targetDate),
+                isOverdue,
+                completionPercent,
+                _targetMs: targetDate.getTime(),
+            });
+        }
+
+        let asmRatingSum = 0;
+        let asmRatingCount = 0;
+        for (const param of params) {
+            if (param.rating !== null && param.rating !== undefined) {
+                const numericRating = Number(param.rating);
+                if (Number.isFinite(numericRating)) {
+                    asmRatingSum += numericRating;
+                    asmRatingCount += 1;
+                    totalRatingSum += numericRating;
+                    totalRatingCount += 1;
+                }
+            }
+        }
+
+        if (status === 'Pending') {
+            const isAssigned = hasAssignedAuditor(assessment);
+            if (isAssigned) {
+                auditorAssigned += 1;
+            } else {
+                auditorAssignmentPending += 1;
+            }
+
+            const serviceId = assessment.service?.id || assessment.serviceId || null;
+            const serviceName = assessment.service?.nameCode || assessment.service?.serviceCode || 'Unassigned';
+            const subServiceId = assessment.subService?.id || assessment.subServiceId || null;
+            const subServiceName = assessment.subService?.name || 'Unassigned';
+            const groupKey = `${serviceId || ''}::${subServiceId || ''}`;
+
+            if (!pendingByServiceMap.has(groupKey)) {
+                pendingByServiceMap.set(groupKey, {
+                    serviceId,
+                    service: serviceName,
+                    subServiceId,
+                    subService: subServiceName,
+                    noOfAssessment: 0,
+                    auditorAssigned: 0,
+                    auditorAssignmentPending: 0,
+                });
+            }
+            const pendingEntry = pendingByServiceMap.get(groupKey);
+            pendingEntry.noOfAssessment += 1;
+            if (isAssigned) {
+                pendingEntry.auditorAssigned += 1;
+            } else {
+                pendingEntry.auditorAssignmentPending += 1;
+            }
+        }
+
+        const shipperId = assessment.demandedBy?.id || assessment.demandedById;
+        if (shipperId) {
+            if (!shipperMap.has(shipperId)) {
+                shipperMap.set(shipperId, {
+                    shipperId,
+                    shipperName: assessment.demandedBy?.companyName || '',
+                    noOfAssessmentRequested: 0,
+                    noOfAssessmentSeen: 0,
+                });
+            }
+            shipperMap.get(shipperId).noOfAssessmentRequested += 1;
+        }
+
+        const lspId = assessment.assesmentOf?.id || assessment.assesmentOfId;
+        if (lspId) {
+            if (!lspMap.has(lspId)) {
+                lspMap.set(lspId, {
+                    lspId,
+                    lspName: assessment.assesmentOf?.companyName || '',
+                    noOfAssessmentDone: 0,
+                    noOfAssessmentSeenByShipper: 0,
+                    ratingSum: 0,
+                    ratingCount: 0,
+                });
+            }
+            const lspEntry = lspMap.get(lspId);
+            lspEntry.noOfAssessmentDone += 1;
+            lspEntry.ratingSum += asmRatingSum;
+            lspEntry.ratingCount += asmRatingCount;
+        }
+    }
+
+    upcomingOrOverdue.sort((a, b) => a._targetMs - b._targetMs);
+
+    return {
+        message: 'Assessment dashboard fetched successfully.',
+        data: {
+            kpis: {
+                totalAssessments: assessments.length,
+                pendingRequests: statusCounts.get('Pending') || 0,
+                inProgressCount: statusCounts.get('In Progress') || 0,
+                completedAssessments: statusCounts.get('Completed') || 0,
+                overdueCount,
+                auditorAssigned,
+                auditorAssignmentPending,
+                totalSeenByShipper: 0,
+                avgRating: totalRatingCount > 0 ? roundMetric(totalRatingSum / totalRatingCount, 1) : 0,
+            },
+            statusBreakdown: Array.from(statusCounts.entries()).map(([status, count]) => ({ status, count })),
+            assessmentRequestsPending: Array.from(pendingByServiceMap.values())
+                .sort((a, b) => (
+                    b.noOfAssessment - a.noOfAssessment
+                    || a.service.localeCompare(b.service)
+                    || a.subService.localeCompare(b.subService)
+                )),
+            topShippers: Array.from(shipperMap.values())
+                .sort((a, b) => b.noOfAssessmentRequested - a.noOfAssessmentRequested || a.shipperName.localeCompare(b.shipperName))
+                .slice(0, 5),
+            topLspAssessed: Array.from(lspMap.values())
+                .sort((a, b) => b.noOfAssessmentDone - a.noOfAssessmentDone || a.lspName.localeCompare(b.lspName))
+                .slice(0, 5)
+                .map(lsp => ({
+                    lspId: lsp.lspId,
+                    lspName: lsp.lspName,
+                    noOfAssessmentDone: lsp.noOfAssessmentDone,
+                    noOfAssessmentSeenByShipper: lsp.noOfAssessmentSeenByShipper,
+                    avgRating: lsp.ratingCount > 0 ? roundMetric(lsp.ratingSum / lsp.ratingCount, 1) : 0,
+                })),
+            upcomingOrOverdue: upcomingOrOverdue.map(({ _targetMs, ...item }) => item),
+        },
+    };
 };
 
 module.exports = assessmentService;

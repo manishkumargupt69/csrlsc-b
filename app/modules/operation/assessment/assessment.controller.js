@@ -374,6 +374,184 @@ const {
  *           type: string
  *           example: "Audited"
  *
+ *     AssessmentDashboardRequest:
+ *       type: object
+ *       properties:
+ *         fromDate:
+ *           type: string
+ *           format: date
+ *           example: "2026-06-01"
+ *           description: Filter assessments created on or after this date (YYYY-MM-DD in Asia/Kolkata)
+ *         toDate:
+ *           type: string
+ *           format: date
+ *           example: "2026-12-31"
+ *           description: Filter assessments created on or before this date (YYYY-MM-DD in Asia/Kolkata)
+ *         clientId:
+ *           type: integer
+ *           example: 1001
+ *         companyId:
+ *           type: string
+ *           format: uuid
+ *         serviceId:
+ *           type: string
+ *           format: uuid
+ *         domainId:
+ *           type: string
+ *           format: uuid
+ *         status:
+ *           type: string
+ *           example: "In Progress"
+ *         auditorId:
+ *           type: string
+ *           format: uuid
+ *
+ *     AssessmentDashboardResponse:
+ *       type: object
+ *       properties:
+ *         kpis:
+ *           type: object
+ *           properties:
+ *             totalAssessments:
+ *               type: integer
+ *               example: 48
+ *             pendingRequests:
+ *               type: integer
+ *               example: 18
+ *             inProgressCount:
+ *               type: integer
+ *               example: 10
+ *             completedAssessments:
+ *               type: integer
+ *               example: 20
+ *             overdueCount:
+ *               type: integer
+ *               example: 5
+ *             auditorAssigned:
+ *               type: integer
+ *               example: 11
+ *             auditorAssignmentPending:
+ *               type: integer
+ *               example: 7
+ *             totalSeenByShipper:
+ *               type: integer
+ *               example: 0
+ *             avgRating:
+ *               type: number
+ *               example: 7.6
+ *         statusBreakdown:
+ *           type: array
+ *           items:
+ *             type: object
+ *             properties:
+ *               status:
+ *                 type: string
+ *               count:
+ *                 type: integer
+ *         assessmentRequestsPending:
+ *           type: array
+ *           items:
+ *             type: object
+ *             properties:
+ *               serviceId:
+ *                 type: string
+ *                 nullable: true
+ *               service:
+ *                 type: string
+ *               subServiceId:
+ *                 type: string
+ *                 nullable: true
+ *               subService:
+ *                 type: string
+ *               noOfAssessment:
+ *                 type: integer
+ *               auditorAssigned:
+ *                 type: integer
+ *               auditorAssignmentPending:
+ *                 type: integer
+ *         topShippers:
+ *           type: array
+ *           items:
+ *             type: object
+ *             properties:
+ *               shipperId:
+ *                 type: string
+ *               shipperName:
+ *                 type: string
+ *               noOfAssessmentRequested:
+ *                 type: integer
+ *               noOfAssessmentSeen:
+ *                 type: integer
+ *         topLspAssessed:
+ *           type: array
+ *           items:
+ *             type: object
+ *             properties:
+ *               lspId:
+ *                 type: string
+ *               lspName:
+ *                 type: string
+ *               noOfAssessmentDone:
+ *                 type: integer
+ *               noOfAssessmentSeenByShipper:
+ *                 type: integer
+ *               avgRating:
+ *                 type: number
+ *         upcomingOrOverdue:
+ *           type: array
+ *           items:
+ *             type: object
+ *             properties:
+ *               id:
+ *                 type: string
+ *               assessmentNo:
+ *                 type: string
+ *               assesmentOf:
+ *                 type: string
+ *               service:
+ *                 type: string
+ *               status:
+ *                 type: string
+ *               toBeCompletedBy:
+ *                 type: string
+ *                 nullable: true
+ *               isOverdue:
+ *                 type: boolean
+ *               completionPercent:
+ *                 type: number
+ *
+ * /assessment/dashboard-assessment:
+ *   post:
+ *     summary: Get assessment analytics and dashboard metrics
+ *     tags: [Assessment]
+ *     security:
+ *       - TokenAuth: []
+ *       - CompanyHeader: []
+ *       - RoleHeader: []
+ *       - BranchHeader: []
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/AssessmentDashboardRequest'
+ *     responses:
+ *       200:
+ *         description: Assessment dashboard metrics fetched successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 status:
+ *                   type: string
+ *                   example: success
+ *                 message:
+ *                   type: string
+ *                   example: Assessment dashboard fetched successfully
+ *                 data:
+ *                   $ref: '#/components/schemas/AssessmentDashboardResponse'
+ *
  * /assessment/assigned-clients:
  *   get:
  *     summary: Get unique clients for assessments assigned to the logged-in auditor
@@ -1146,6 +1324,11 @@ const getAssessmentDetailsHandler = async (req) => {
         },
     };
 };
+
+router.post('/dashboard-assessment', requestHandler(async (req) => {
+    const headerRole = req.headers['role'] || req.headers['rolename'] || req.headers['role-name'] || req.headers['role_name'] || '';
+    return await assessmentService.getAssessmentDashboard(req.body || {}, req.user || {}, headerRole);
+}));
 
 router.get('/assigned-clients', requestHandler(async (req) => {
     const clients = await assessmentService.getAssignedClients(req.user);

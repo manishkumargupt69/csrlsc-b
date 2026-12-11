@@ -909,4 +909,82 @@ assessmentRepository.getSavedShipperWeightageConfig = async (db, user, assessmen
         : null;
 };
 
+/**
+ * Fetches role name by role UUID for header-based role scoping checks
+ */
+assessmentRepository.findRoleById = async (db, roleId) => {
+    const client = db || prisma;
+    return await client.MST_GBL_Role.findUnique({
+        where: { id: roleId },
+        select: { roleName: true },
+    });
+};
+
+/**
+ * Fetches assessments with header relations, auditors, and active parameters for dashboard aggregation
+ */
+assessmentRepository.findDashboardAssessments = async (db, where = {}) => {
+    const headerModel = assessmentRepository.getHeaderModel(db);
+    return await headerModel.findMany({
+        where: {
+            ...where,
+            deleted: false,
+        },
+        orderBy: { createdAt: 'desc' },
+        select: {
+            id: true,
+            assessmentNo: true,
+            status: true,
+            createdAt: true,
+            updateAt: true,
+            toBeCompletedBy: true,
+            clientId: true,
+            serviceId: true,
+            subServiceId: true,
+            demandedById: true,
+            assesmentOfId: true,
+            auditorId: true,
+            demandedBy: {
+                select: {
+                    id: true,
+                    companyName: true,
+                },
+            },
+            assesmentOf: {
+                select: {
+                    id: true,
+                    companyName: true,
+                },
+            },
+            service: {
+                select: {
+                    id: true,
+                    serviceCode: true,
+                    nameCode: true,
+                },
+            },
+            subService: {
+                select: {
+                    id: true,
+                    name: true,
+                },
+            },
+            auditors: {
+                where: { deleted: false },
+                select: {
+                    auditorId: true,
+                },
+            },
+            parameters: {
+                where: { deleted: false },
+                select: {
+                    id: true,
+                    rating: true,
+                    status: true,
+                },
+            },
+        },
+    });
+};
+
 module.exports = assessmentRepository;
